@@ -186,7 +186,7 @@ def test_v1_migration_retains_records_and_indexes_history(db_path, fake_decaid):
         db.execute("UPDATE source_shots SET current_revision_id=?", (revision,))
         store.init_db(db)
         store.init_db(db)
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute("SELECT coffee FROM shot_index").fetchone()[0] == "Archived"
         assert store.get_source_shot_detail(db, "archive", "old")["shot"] == shot
         fake_decaid.shots["old"] = shot

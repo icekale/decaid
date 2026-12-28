@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, reviews
+from . import __version__, beans, diagnostics, golden, reviews
 from .canonical import strict_json_loads
 
 from .client import DecaidClient, DecaidClientError
@@ -42,6 +42,7 @@ ASSETS = {
     "/": ("index.html", "text/html"),
     "/ui/style.css": ("style.css", "text/css"),
     "/ui/app.js": ("app.js", "text/javascript"),
+    "/ui/lab.js": ("lab.js", "text/javascript"),
     "/ui/assistant.js": ("assistant.js", "text/javascript"),
     "/ui/findings.js": ("findings.js", "text/javascript"),
     "/ui/chart.js": ("chart.js", "text/javascript"),
@@ -217,6 +218,14 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/history":
             self._history(query)
             return
+        readers = {"/api/v1/diagnostics": diagnostics.analyze, "/api/v1/beans": beans.book,
+                   "/api/v1/tastings": beans.tastings}
+        if path in readers:
+            with closing(connect(self.config.db_path)) as db, db:
+                db.execute("BEGIN")
+                result = readers[path](db, self.source_id)
+            self._send_json(200, result)
+            return
         if path == "/health":
             self._handle_health()
             return
@@ -245,6 +254,15 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             and parts[4]
         ):
             shot_id = urllib.parse.unquote(parts[4])
+            if len(parts) == 6 and parts[5] == "golden":
+                with closing(connect(self.config.db_path)) as db, db:
+                    db.execute("BEGIN")
+                    try:
+                        result = golden.match(db, self.source_id, shot_id)
+                    except KeyError:
+                        raise self._shot_not_found(shot_id) from None
+                self._send_json(200, result)
+                return
             if len(parts) == 6 and parts[5] == "review":
                 self._review(shot_id, query)
                 return
@@ -260,6 +278,9 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         raise ApiError(404, "not_found", "route not found")
 
     def _handle_post(self, path: str, query: dict[str, list[str]]) -> None:
+        if path == "/api/v1/beans":
+            self._review(None, query)
+            return
         if path == "/api/v1/sync":
             self._handle_sync(_query_value(query, "confirm_deletions"))
             return
@@ -272,6 +293,8 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             return
         if path in (
             "/api/v1/history",
+            "/api/v1/diagnostics",
+            "/api/v1/tastings",
             "/health",
             "/api/v1/source-shots",
             "/api/v1/export",
@@ -312,10 +335,12 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid_length", "incomplete body")
         return strict_json_loads(data)
 
-    def _review(self, shot_id: str, query: dict[str, list[str]]) -> None:
+    def _review(self, shot_id: str | None, query: dict[str, list[str]]) -> None:
         try:
             with closing(connect(self.config.db_path)) as db:
-                if self.command == "POST":
+                if shot_id is None:
+                    result = beans.save(db, self.source_id, self._read_review())
+                elif self.command == "POST":
                     result = reviews.save(db, self.source_id, shot_id, self._read_review())
                 else:
                     with db:

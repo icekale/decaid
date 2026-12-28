@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import advice, insights, prediction, reviews
+from . import advice, beans, diagnostics, golden, insights, prediction, reviews
 from .canonical import canonical_json
 from .features import (
     EXTRACTOR_VERSION,
@@ -20,7 +20,7 @@ from .profiles import display_name
 from .rules import evaluate
 from .time_utils import parse_iso_datetime, to_utc_iso
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS source_shots (
@@ -147,17 +147,19 @@ def init_db(connection: sqlite3.Connection) -> None:
         )
     with connection:
         if version < SCHEMA_VERSION:
-            connection.executescript("BEGIN IMMEDIATE;" + SCHEMA_SQL + reviews.SCHEMA_SQL)
+            connection.executescript("BEGIN IMMEDIATE;" + SCHEMA_SQL + reviews.SCHEMA_SQL
+                                     + diagnostics.SCHEMA_SQL + beans.SCHEMA_SQL)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         missing = connection.execute(
             """SELECT r.id FROM source_shot_revisions r
                LEFT JOIN shot_index i ON i.revision_id = r.id
+               LEFT JOIN curve_index c ON c.revision_id = r.id
                LEFT JOIN shot_features f ON r.source_instance = f.source_instance
                    AND r.source_shot_id = f.source_shot_id AND r.feature_input_hash = f.feature_input_hash
                    AND f.extractor_version = ?
-               WHERE i.revision_id IS NULL OR CASE WHEN json_valid(f.features_json)
+               WHERE i.revision_id IS NULL OR c.rule_version IS NOT ? OR CASE WHEN json_valid(f.features_json)
                    THEN json_extract(f.features_json, '$.schema_version') IS NOT ? ELSE 1 END""",
-            (EXTRACTOR_VERSION, FEATURE_SCHEMA_VERSION),
+            (EXTRACTOR_VERSION, diagnostics.VERSION, FEATURE_SCHEMA_VERSION),
         ).fetchall()
         if missing and not connection.in_transaction:
             connection.execute("BEGIN IMMEDIATE")
@@ -580,6 +582,13 @@ def review_detail(connection: sqlite3.Connection, source: str, shot_id: str,
     review = reviews.current(connection, source, shot_id)
     assessment = evaluate(features)
     estimate, samples = prediction.predict(connection, shot_row, review, features, assessment["data_completeness"]["complete"])
+    bean = beans.detail(connection, source, shot_id)
+    setup = advice.with_linked_batch(review["review"] or {}, bean["linked_batch"], bean["grinder"], bean["grind_setting"])
+    reference = None
+    if bean["batch"] and bean["eligible"]:
+        match = golden.match(connection, source, shot_id, preview=True)
+        if match["status"] == "ready":
+            reference = dict(match["reference"], similarity=match["comparison"]["similarity"])
     return {
         **dict(shot_row),
         "profile_display": display_name(shot_row["profile_title"]),
@@ -588,7 +597,10 @@ def review_detail(connection: sqlite3.Connection, source: str, shot_id: str,
         **insights.analyze(connection, source, shot_id, window, accepted_only),
         **review,
         "prediction": estimate,
-        "advice": advice.suggest(connection, shot, review["review"] or {}, features["actual_yield"], estimate["status"], samples),
+        "bean": bean,
+        "golden_match": reference,
+        "diagnostics": diagnostics.analyze(connection, source, shot_row["current_revision_id"]),
+        "advice": advice.suggest(connection, shot, setup, features["actual_yield"], estimate["status"], samples),
         "history": reviews.events(connection, source, shot_id),
         "features": features,
         "assessment": assessment,

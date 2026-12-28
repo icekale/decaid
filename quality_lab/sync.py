@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from tempfile import TemporaryFile
 from typing import Any, Callable, Iterator, TextIO
 
+from . import beans
 from .canonical import (
     SourceDataError,
     canonical_json,
@@ -272,6 +273,9 @@ def reconcile(
                         shot_id,
                     ),
                 )
+
+                if existing_shot is None:
+                    beans.link_new(connection, source_instance, shot_id)
 
             counters["processed"] += 1
             counters["feature_computed" if computed else "feature_reused"] += 1

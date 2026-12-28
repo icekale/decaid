@@ -141,7 +141,7 @@ main > * { min-width: 0; overflow: auto; scrollbar-width: thin; scrollbar-color:
 #numbers tr > :first-child { text-align: left; padding-left: 0; position: sticky; left: 0; background: white; }
 #numbers td:nth-child(2) { font-weight: 650; color: var(--green); }
 #picker { width: min(460px, 95vw); padding: 20px 20px 4px; border: 1px solid var(--line); color: inherit; border-radius: 14px; }
-#picker::backdrop { background: #0b211c55; }
+dialog::backdrop { background: #0b211c55; }
 #findShot { margin: 12px 0; }
 #candidates { max-height: 54dvh; overflow: auto; }
 #candidates button { display: grid; justify-content: start; width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere; border: 0; padding: 12px 8px; gap: 4px; }
@@ -212,11 +212,62 @@ details[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
 .actions .bar:last-child .primary { flex: 2; }
 #failure, #warning { color: #86521e; background: #fcf2df; padding: 10px; margin-top: 12px; border-radius: 8px; line-height: 1.6; font-size: 13px; }
 #notice { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%); max-width: 90vw; width: max-content; padding: 12px 20px; background: #183c31; color: white; border-radius: 10px; box-shadow: 0 4px 20px #12251e20; z-index: 10; pointer-events: none; }
+.labTools { display: flex; gap: 5px; margin-top: 12px; }
+.labTools button { flex: 1 0 auto; font-size: 13px; padding: 8px 5px; color: var(--green); }
+#inbox span:not(:empty) { background: var(--light); padding: 1px 5px; border-radius: 12px; font-size: 11px; }
+#inbox span:empty { display: none; }
+#taste { margin-top: 8px; }
+#openGolden { width: 100%; margin-bottom: 14px; background: var(--light); color: var(--green); font-size: 13px; white-space: normal; }
+#palate { margin-top: 15px; }
+.goldCheck { display: flex; align-items: center; gap: 6px; }
+.goldCheck input { margin: 0; width: 16px; height: 16px; }
+#beanOrigin { display: block; margin-top: 8px; }
+#diagnostics, #reproduce, #nearby { margin-top: 14px; }
+#diagnosis, #quickValue { color: var(--green); font-weight: 600; }
+#diagnosis.attention, #diagnosis.hint { color: #95561a; }
+#sampleScope { margin-top: 5px; font-size: 12px; }
+#alerts button { display: block; text-align: left; color: #804b1d; background: #fff7ea; width: 100%; margin-top: 7px;
+  white-space: normal; padding: 10px; border-color: #f3e3cd; font-size: 13px; line-height: 1.6; }
+#alerts button:hover { background: #ffeed3; }
+#alerts time { font-weight: 650; color: inherit; margin-right: 10px; white-space: nowrap; }
+#goldStatus, #phaseErrors { color: var(--muted); margin: 9px 0; line-height: 1.7; font-size: 13px; }
+#goldScores { font-size: 22px; font-weight: 650; margin-bottom: 14px; color: var(--green); }
+#phaseErrors { display: grid; grid-template-columns: auto repeat(3, 1fr); text-align: right; gap: 6px 4px; }
+#phaseErrors span:nth-child(4n+1) { text-align: left; }
+#phaseErrors span:nth-last-child(-n+4), #channels { color: var(--green); font-weight: 600; }
+#channels, #reproduce details p { margin: 12px 0; line-height: 1.8; font-size: 13px; }
+#quick::backdrop { backdrop-filter: blur(9px); }
+.labDialog { width: min(564px, 95vw); max-width: 96vw; max-height: 92dvh; color: inherit; border: 0;
+  border-radius: 16px; padding: clamp(16px, 4vw, 24px); overscroll-behavior: contain; overflow-wrap: anywhere; }
+.labDialog p, #beanStats p { line-height: 1.65; font-size: 13px; color: var(--muted); margin: 12px 0; }
+.labList { margin-top: 10px; }
+#queueItems { max-height: 58dvh; overflow: auto; }
+.labList button { display: grid; width: 100%; justify-content: stretch; text-align: left; white-space: normal; border: 0;
+  padding: 12px 8px; border-top: 1px solid var(--line); border-radius: 0; line-height: 1.6; }
+.labList button small { font-size: 13px; }
+#beanStats > button { display: grid; justify-content: start; text-align: left; width: 100%; white-space: normal; line-height: 1.6; }
+#quickScores { display: grid; grid-template-columns: repeat(11, minmax(0,1fr)); margin: 10px 0 18px; }
+#quick .options button { padding: 6px 4px; min-height: 44px; font-size: 15px; }
+#quickPalate button { flex: 1; }
+#quickRepeat button { min-width: 72px; }
+#quick details { margin-top: 14px; border-top: 1px solid var(--line); }
+#quick summary { padding: 14px 0 0; }
+.labDialog label { display: block; font-size: 13px; min-width: 0; }
+.labDialog input:not([type=checkbox]) { margin-top: 5px; min-width: 0; font-weight: 400; }
+.labDialog .goldCheck { display: flex; align-self: center; }
+#quick label { margin-top: 12px; }
+#saveQuick, #saveBean { margin-top: 18px; width: 100%; min-height: 44px; }
+#quickError, #beanError { color: #a24328; }
+#lotSelect { min-width: 0; }
+.beanGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+#beanStats h2 { margin: 20px 0 12px; }
+.ageRow { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 5px 0; }
 @media (max-width: 1200px) {
   .info { grid-template-columns: 1fr; }
   .card { padding: 14px; }
   #metrics div + div { padding-left: 10px; }
   #sidebar, #editor { padding-inline: 14px; }
+  #workspace button { font-size: 13px; }
 }
 @media (max-width: 1060px) {
   main { grid-template-columns: 265px minmax(0, 1fr); height: auto; }
@@ -254,7 +305,10 @@ details[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
   #notice { bottom: auto; top: 8px; }
 }
 @media (max-width: 560px) {
-  #workspace { display: grid; grid-template-columns: repeat(3, 1fr); }
+  #workspace { display: grid; grid-template-columns: repeat(4, 1fr); }
+  #quickScores { grid-template-columns: repeat(6, minmax(0,1fr)); }
+  .labDialog input:not([type=checkbox]) { font-size: 16px; }
+  #quick .options button { font-size: 14px; }
   #workspace button { font-size: 13px; }
   #ask input { font-size: 16px; }
   #scope { gap: 6px; }
