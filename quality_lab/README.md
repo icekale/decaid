@@ -1,4 +1,4 @@
-# Decaid Quality Lab (Phase 5)
+# Decaid Quality Lab (Phase 6.3)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -130,6 +130,56 @@ keeps up to 20 turns in tab memory. Questions stay in the browser. The package r
 without a remote model, API key, inference server or access to machine controls.
 See the [assistant design](../doc/plans/archive/quality-lab-phase-5/design.md).
 
+## Diagnostics, tasting and golden shots
+
+**查异常** scans the active history. **萃取详情** shows the same findings for one shot.
+Select a finding to zoom to its elapsed interval. **全程** restores the chart. Pressure drops
+with increasing flow under a stable target, sustained high pressure with low flow, and scale
+interruptions, jumps or negative readings are observations to investigate. Each continuous
+high-pressure, low-flow interval lasting at least two seconds has its own marker. Physical causes
+require confirmation at the machine.
+
+The **anomaly-v2** baseline uses at most 100 strictly earlier eligible shots from the same
+source, profile title, step sequence and dose, yield and water targets. It compares offset
+timestamps in UTC and local timestamps together. Each metric needs 12 valid observations.
+The threshold is 3.5 times the largest of 1.4826 × MAD, a measurement-specific minimum and
+2% of the absolute median (the temperature mean uses the absolute minimum and MAD).
+The metrics cover time, pressurization, pump and temperature errors, temperature stability,
+pressure divided by flow and annotated yield minus target. **需关注** requires enough history
+and evidence across at least two of timing, hydraulics, temperature and weighing. Direct
+sensor observations can appear during baseline collection. Maintenance, interrupted shots,
+incomplete measurements, invalid time series, stale, excluded and flagged reviews are skipped.
+
+**豆档案** registers one ID per bag. **设为当前批次** links newly imported eligible shots
+extracted since activation when the source records an offset timestamp and leaves both
+coffee name and batch empty. Local batch edits take priority over imported batch IDs and
+automatic links. Use **咖啡豆与研磨** to assign older shots. The grinder and dial defaults
+are captured during linking. The usual dose stays a reference value. Compare age at
+extraction, recipe and batches of the same coffee. Each summary needs five observations
+per metric. Dial summaries show the most frequent setting for a single grinder, duration
+and rating show medians. Select the highest-rated shot to inspect its curve.
+
+**待品饮** lists eligible unrated shots. A visible workspace offers a quick card for a fresh
+unreviewed shot within 30 minutes at startup or after sync. **稍后评价** leaves it in the queue.
+**保存评分并纳入分析** explicitly saves a rating from 0 through 10 and optional palate tags,
+repeat preference or setup changes in one accepted review. Saving merges these fields into
+the loaded review. On a conflict, reload and check the draft before saving. The personal
+rating estimator uses the same label rules as the full editor.
+
+**收藏为黄金萃取** marks an eligible accepted shot with a batch as a personal reference.
+Details compare the selected shot to the latest usable other favorite from the same source,
+batch and recipe. **黄金萃取** overlays it, lists the five closest other reproductions and
+draws a 10th–90th percentile band where at least three of the latest 20 usable references
+have a value. Curves span 1–300 seconds, start at the first frame and use a 100 ms grid.
+Interpolation stops at phase changes and gaps over 0.8 seconds. Comparison requires 60%
+overlap and 80% paired coverage of pressure, flow and group temperature. The distance is
+the mean of absolute errors scaled by 1 bar, 0.5 mL/s and 1 °C, plus the unmatched fraction
+of the longer curve. Similarity is 100 / (1 + distance). Phase comparisons use matching
+phases only. The signed duration differences use the full recorded durations for the shot,
+preinfusion and pouring, subtracting the reference from the selected shot. Missing phases
+have no duration difference. Weight is shown separately at a 3 g scale. Taste is recorded by the reviewer.
+See the [design](../doc/plans/archive/quality-lab-phase-6/design.md).
+
 ## Run with Docker Compose
 
 Run these commands from the repository root. Replace `192.168.1.50` with the numeric IP of the
@@ -231,6 +281,11 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/health` | Database schema version, source, discovery, full and incremental sync status |
 | GET | `/` | Offline web workspace and same-origin static assets under `/ui/` |
 | GET | `/api/v1/history` | Filtered, paginated shot summaries and review counts |
+| GET | `/api/v1/diagnostics` | History counts and timestamped findings, attention first |
+| GET | `/api/v1/tastings` | Eligible unrated shots with recorded and manual weights, newest first |
+| GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
+| POST | `/api/v1/beans` | Save a batch and select or deactivate the current batch |
+| GET | `/api/v1/source-shots/{id}/golden` | Reference, similarity, channel and phase errors, duration differences, band and nearest shots |
 | GET | `/api/v1/source-shots/{id}/review` | Context, curve, features, rules, reviews, comparison metrics, baseline, estimate and adjustment advice |
 | POST | `/api/v1/source-shots/{id}/review` | Append a local review or clear the current review |
 | POST | `/api/v1/sync` | Start one sync and wait for its summary |
@@ -251,11 +306,21 @@ sync returns 200 with `status` set to `partial` and per-shot errors.
 
 Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
 bound to loopback. Source credentials are supplied to the Python client through its environment.
-The first launch upgrades schema v1 to v2 and indexes existing revisions in one transaction.
+The first launch upgrades v1 or v2 to schema v3 and indexes existing revisions in one transaction.
+Back up the SQLite database before upgrading. To return to a previous release, restore its
+backup and matching image. Review responses now include `diagnostics`, `bean` and `golden_match`.
+
+For a bean register POST, send `source_instance`, the register's `version` as `expected_version`,
+and `active` (a registered batch ID or null). An optional `batch` object creates or replaces a
+record with required `batch` and `name` fields and optional `roaster`, `process`, `level`,
+`roast_date` (YYYY-MM-DD), `grinder`, `grind_setting` and numeric `dose` in grams. A stale version
+returns 409. The register and automatic links live in the local SQLite database. Exports
+include the review fields `golden` (boolean) and `palate` (list of `sour`, `bitter`, `thin`, `dry`,
+`balanced`). Refresh older browser tabs before editing full replacement reviews.
 
 History accepts `q` (coffee, roaster, batch, profile, grinder, setting or ID), `since` and `until`
 (inclusive recorded dates, YYYY-MM-DD), `min_rating`, `min_pressure` and `min_flow` (mean absolute
-setpoint errors in bar and mL/s), `quality=incomplete`, `state` (pending, accepted, stale or excluded),
+setpoint errors in bar and mL/s), `quality` (incomplete, tasting or golden), `state` (pending, accepted, stale or excluded),
 `sort` (newest, oldest, rating, consistency, pressure or flow), `limit`, `offset` and `include_deleted`.
 `focus` selects the page containing the specified shot within those results. `next_id` identifies
 the first shot of the following page, if present.

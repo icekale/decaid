@@ -14,6 +14,9 @@ const active = new Set(['pressure', 'flow', 'weight']);
 const phases = { preinfusion: '预浸泡', pouring: '萃取' };
 let points = [];
 let reference = [];
+let envelope = [];
+let markers = [];
+let selectedEvent;
 let sampleTimes = [];
 let referenceGap, duration;
 let start, end, width, height, cursor, anchor, drag, gapLimit;
@@ -31,14 +34,26 @@ function available(key) {
 }
 
 function reset() {
+  selectedEvent = null;
   start = 0;
   end = duration;
   anchor = drag = cursor = null;
   draw();
 }
 
-export function showCurve(view, other) {
+export function focusInterval(event) {
+  selectedEvent = event;
+  start = Math.max(0, event.start - 2);
+  end = Math.min(duration, event.end + 2);
+  anchor = drag = cursor = null;
+  draw();
+  find('#plot').scrollIntoView({ block: 'center' });
+}
+
+export function showCurve(view, other, band = []) {
   points = view.curve;
+  markers = other ? [] : view.diagnostics.events;
+  envelope = band;
   const skipped = view.curve_skipped;
   gapLimit = Math.max(0.8, 3 * view.features.sample_interval_stats.median);
   reference = other?.curve || [];
@@ -47,6 +62,7 @@ export function showCurve(view, other) {
   sampleTimes = [...new Set([...points, ...reference].map(p => p.time))].sort((a, b) => a - b);
   const empty = !points.length || (other && !reference.length);
   find('#lineKey').textContent = other ? '实线为本杯 · 虚线为对比杯' : '虚线为目标值';
+  if (envelope.length) find('#lineKey').textContent = '实线为本杯 · 虚线为黄金杯 · 色带为收藏的 10%–90% 区间';
   find('#noCurve').hidden = !empty;
   for (const el of [find('#plot'), find('#legend'), find('#chartFoot'), find('.chart .pair')]) {
     el.hidden = empty;
@@ -109,6 +125,15 @@ function drawPhases(top, bottom) {
     ctx.fillStyle = '#f7dbd1';
     ctx.fillRect(a, top, b - a, bottom - top);
   }
+  for (const event of markers) {
+    if (event.end < start || event.start > end || (event !== selectedEvent && event.end - event.start >= duration * 0.9)) continue;
+    const a = clamp(x(event.start), left, right());
+    const b = clamp(x(event.end), left, right());
+    ctx.fillStyle = event === selectedEvent ? '#ce771e38' : '#e9943620';
+    ctx.fillRect(a, top, Math.max(2, b - a), bottom - top);
+    ctx.fillStyle = '#c67323';
+    ctx.fillRect(a, top, Math.max(2, b - a), 3);
+  }
 }
 
 function axis(entries, secondary, top, bottom) {
@@ -123,6 +148,10 @@ function axis(entries, secondary, top, bottom) {
     for (const point of reference) {
       min = Math.min(min, point[key] ?? 0);
       max = Math.max(max, point[key] ?? 0);
+    }
+    for (const point of envelope) {
+      min = Math.min(min, point[key]?.[0] ?? 0);
+      max = Math.max(max, point[key]?.[1] ?? 0);
     }
   }
   const low = Math.floor(min);
@@ -142,6 +171,17 @@ function axis(entries, secondary, top, bottom) {
   ctx.rect(left - 1, top - 2, right() - left + 2, bottom - top + 4);
   ctx.clip();
   for (const [key, , , color] of channels) {
+    ctx.fillStyle = color + '30';
+    for (let i = 1; i < envelope.length; i++) {
+      const a = envelope[i - 1], b = envelope[i];
+      if (!a[key] || !b[key]) continue;
+      ctx.beginPath();
+      ctx.moveTo(x(a.time), y(a[key][0]));
+      ctx.lineTo(x(b.time), y(b[key][0]));
+      ctx.lineTo(x(b.time), y(b[key][1]));
+      ctx.lineTo(x(a.time), y(a[key][1]));
+      ctx.fill();
+    }
     ctx.strokeStyle = color;
     ctx.lineJoin = 'round';
     const overlay = reference.length ? [reference, key] : [points, 'target_' + key];

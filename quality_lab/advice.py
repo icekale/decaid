@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from collections import defaultdict
 from math import comb
 from statistics import median
@@ -32,6 +33,21 @@ def _dial(value: str) -> str:
     return value
 
 
+def imported_setting(value) -> str | None:
+    setting = _text(value)
+    numeric = unicodedata.normalize("NFKC", setting)
+    if not setting or re.fullmatch(r"[+-]?(?:0+(?:[.,]0*)?|[.,]0+)", numeric):
+        return None
+    return setting
+
+
+def with_linked_batch(review: dict, batch: str | None, grinder: str | None, setting: str | None) -> dict:
+    if not batch:
+        return review
+    defaults = {"coffee_batch": batch, "grinder": grinder, "grind_setting": setting}
+    return {**{key: value for key, value in defaults.items() if value}, **review}
+
+
 def _setup(workflow: dict, review: dict, weight: float | None) -> tuple[dict, dict]:
     context = workflow.get("context")
     context = context if isinstance(context, dict) else {}
@@ -44,9 +60,7 @@ def _setup(workflow: dict, review: dict, weight: float | None) -> tuple[dict, di
     shape = []
     if start:
         shape = [dict(step, temperature=round(temp - start, 4)) for temp, step in zip(temperatures, steps)]
-    grind = _text(review.get("grind_setting", context.get("grinderSetting")))
-    if _dial(grind) == "0" and "grind_setting" not in review:
-        grind = ""
+    grind = _text(review.get("grind_setting", imported_setting(context.get("grinderSetting"))))
     setup = {
         "batch": _text(review.get("coffee_batch") or context.get("beanBatchId") or context.get("coffeeName")),
         "grinder": _text(review.get("grinder") or context.get("grinderModel") or context.get("grinderId")),
@@ -99,10 +113,10 @@ def _groups(db: sqlite3.Connection, samples: list[Sample], current: dict, fixed:
     by_id = {sample.revision_id: sample for sample in samples}
     rows = db.execute(
         """SELECT r.id, json_extract(r.canonical_json, '$.workflow') AS workflow,
-                  json_extract(r.canonical_json, '$.stopReason') AS stop_reason, s.review_json, o.actual_yield
+                  json_extract(r.canonical_json, '$.stopReason') AS stop_reason, s.review_json, s.actual_yield,
+                  s.linked_batch, s.mill, s.dial
            FROM json_each(?) ids JOIN source_shot_revisions r ON r.id = ids.value
-           JOIN current_reviews s ON s.source_instance = r.source_instance AND s.source_shot_id = r.source_shot_id
-           JOIN outcome_labels o ON o.revision_id = r.id WHERE s.current_revision_id = r.id""",
+           JOIN lab_shots s ON s.current_revision_id = r.id""",
         (json.dumps(list(by_id)),),
     )
     groups = defaultdict(list)
@@ -110,7 +124,7 @@ def _groups(db: sqlite3.Connection, samples: list[Sample], current: dict, fixed:
     for row in rows:
         if row["stop_reason"] in INTERRUPTIONS:
             continue
-        review = json.loads(row["review_json"])
+        review = with_linked_batch(json.loads(row["review_json"]), row["linked_batch"], row["mill"], row["dial"])
         setup, controls = _setup(json.loads(row["workflow"]), review, row["actual_yield"])
         if controls != fixed or not all(setup[key] for key in PARAMETERS):
             continue

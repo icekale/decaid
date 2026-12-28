@@ -2,6 +2,7 @@ import { showCurve } from './chart.js';
 import { showStats, showComparison } from './stats.js';
 import { adviceCopy, date, fmt, percent, predictionCopy } from './findings.js';
 import { answer } from './assistant.js';
+import { createLab, showDiagnostics } from './lab.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#review');
@@ -14,6 +15,7 @@ const stops = new Map([
 const sensory = { sweetness: '甜感', acidity: '酸度', bitterness: '苦感', body: '醇厚度', balance: '平衡感', finish: '余韵' };
 const measures = { dose_g: '粉量 g', yield_g: '液重 g', tds: 'TDS %', ey: 'EY %' };
 const tags = {
+  palate: { sour: '偏酸', bitter: '偏苦', thin: '偏淡', dry: '涩感', balanced: '平衡' },
   flavors: { citrus: '柑橘', berry: '莓果', stone_fruit: '核果', floral: '花香', caramel: '焦糖', chocolate: '巧克力', nut: '坚果', spice: '香料', fermented: '发酵', roasted: '烘烤' },
   observations: { spray: '喷溅', channeling: '通道效应', uneven: '出液不均', fast: '过快', slow: '过慢', blonding: '泛白', stalled: '堵塞' },
   issues: { sensor: '传感器异常', timing: '采样中断', scale: '秤异常', profile: '偏离配方', interrupted: '萃取中断', other: '其他' },
@@ -109,10 +111,13 @@ async function health() {
 }
 
 async function watchHistory() {
-  if (document.hidden || syncing || busy || $('#picker').open) return;
+  if (document.hidden || syncing || busy || $('dialog[open]')) return;
   const version = await health();
-  if (version === historyVersion || syncing || busy || dirty || $('#picker').open || filterParams() !== query) return;
-  if (await navigate(page?.offset || 0, query, view?.source_shot_id)) historyVersion = version;
+  if (version === historyVersion || syncing || busy || dirty || $('dialog[open]') || filterParams() !== query) return;
+  if (await refreshHistory()) {
+    historyVersion = version;
+    await lab.refreshTools(true);
+  }
 }
 
 function empty(title, description, label, action) {
@@ -143,8 +148,9 @@ function drawList() {
     bottom.append(element('span', weights + '  ·  ' + fmt(row.duration_seconds, 's')));
     if (row.rating != null) bottom.append(element('strong', row.rating + ' 分'));
     button.title = row.profile_title || '';
-    button.append(meta, element('b', row.coffee || row.profile_display || row.source_shot_id),
-                  element('span', row.coffee ? row.profile_display || '配方未知' : row.roaster || ''), bottom);
+    const coffee = row.bean_name || row.coffee || row.lot;
+    button.append(meta, element('b', (row.golden ? '黄金 · ' : '') + (coffee || row.profile_display || row.source_shot_id)),
+                  element('span', coffee ? row.profile_display || '配方未知' : row.roaster || ''), bottom);
     list.append(button);
   });
   const selected = list.querySelector('[aria-current=true]');
@@ -166,16 +172,18 @@ function drawDetail() {
   $('#detail').hidden = $('#editor').hidden = false;
   const { features: f, assessment: a, shot } = view;
   const context = shot.workflow?.context || {};
-  const { grinder = context.grinderModel, grind = context.grinderSetting } = view.advice.current || {};
+  const { grinder = view.bean.grinder, grind = view.bean.grind_setting } = view.advice.current || {};
   const original = shot.annotations || {};
   const position = page.offset + idx();
   $('#prev').disabled = position <= 0;
   $('#next').disabled = position >= page.total - 1;
   $('#stamp').textContent = date(view.shot_timestamp) + '   ·   第 ' + (position + 1) + ' / ' + page.total + ' 杯';
-  $('#coffee').textContent = context.coffeeName || view.profile_display || '未命名萃取';
+  const coffee = view.bean.name || context.coffeeName || view.bean.batch;
+  $('#coffee').textContent = coffee || view.profile_display || '未命名萃取';
   $('#coffee').title = $('#context').title = view.profile_title || '';
-  $('#context').textContent = [context.coffeeRoaster, context.coffeeName && view.profile_display, grinder,
-    grind && '刻度 ' + grind, context.beanBatchId].filter(Boolean).join('   /   ');
+  $('#context').textContent = [view.bean.roaster || context.coffeeRoaster, coffee && view.profile_display,
+    view.bean.batch !== coffee && view.bean.batch, view.bean.age != null && '豆龄 ' + view.bean.age + ' 天', grinder,
+    grind && '刻度 ' + grind].filter(Boolean).join('   /   ');
   $('#metrics').replaceChildren();
   for (const [label, value] of [
     ['萃取时长', fmt(f.duration_seconds, ' s')], [view.dose_matches_target ? '标注粉量 · 同目标' : '标注粉量', fmt(f.actual_dose_weight, ' g')],
@@ -218,11 +226,25 @@ function drawWorkspace() {
   $('#advice').hidden = mode !== 'adjust';
   $('#assistant').hidden = mode !== 'assistant';
   $('#comparison').hidden = mode !== 'compare';
+  $('#golden').hidden = mode !== 'golden';
+  $('#reproduce').hidden = $('#nearby').hidden = true;
+  $('#diagnostics').hidden = mode !== 'detail';
   $('.info').hidden = $('#identity').hidden = mode !== 'detail';
   $('#metrics').hidden = mode !== 'detail';
+  $('#openGolden').hidden = mode !== 'detail' || !view.golden_match;
+  if (view.golden_match) {
+    $('#openGolden').textContent = '与 ' + date(view.golden_match.shot_timestamp) + ' 的黄金萃取相似 ' + view.golden_match.similarity + '% · 查看曲线';
+  }
   $('.chart').hidden = mode !== 'detail';
   $('#numbers').hidden = true;
-  if (mode === 'detail') showCurve(view);
+  if (mode === 'detail') {
+    showCurve(view);
+    showDiagnostics(view.diagnostics);
+  }
+  if (mode === 'golden') {
+    $('#golden').dataset.revision = view.current_revision_id;
+    lab.drawGolden(view);
+  }
   if (mode === 'stats') showStats(view);
   if (mode === 'predict') drawPrediction();
   if (mode === 'adjust') drawAdvice();
@@ -526,6 +548,7 @@ function choices(parent, key, options, multi = false) {
 }
 
 function buildEditor() {
+  choices($('#palate'), 'palate', tags.palate, true);
   choices($('#decision'), 'state', { accepted: '纳入分析', excluded: '排除样本' });
   choices($('#repeat'), 'repeat', { true: '愿意', false: '不愿意' });
   choices($('#scores'), 'rating', Array.from({ length: 11 }, (_, i) => i));
@@ -572,11 +595,16 @@ function drawReview(review = view.review || {}) {
     const selected = Array.isArray(review[key]) ? review[key].includes(value) : String(review[key]) === value;
     button.setAttribute('aria-pressed', selected);
   }
-  for (const input of form.querySelectorAll('input,textarea')) input.value = review[input.name] ?? '';
+  for (const input of form.querySelectorAll('input:not([type=checkbox]),textarea')) input.value = review[input.name] ?? '';
+  form.elements.golden.checked = !!review.golden;
+  $('#taste').hidden = !view.bean.eligible || view.review?.rating != null;
+  $('#markGolden').textContent = view.review?.golden ? '取消收藏' : view.review ? '收藏本杯' : '纳入分析并收藏';
   const context = view.shot.workflow?.context || {};
-  form.elements.coffee_batch.placeholder = context.coffeeName || context.beanBatchId || '同一批次请用相同名称';
-  form.elements.grinder.placeholder = context.grinderModel || context.grinderId || '型号或编号';
-  form.elements.grind_setting.placeholder = context.grinderSetting ?? '刻度';
+  form.elements.coffee_batch.placeholder = view.bean.batch || context.coffeeName || '同一批次请用相同名称';
+  form.elements.grinder.placeholder = view.bean.grinder || '型号或编号';
+  form.elements.grind_setting.placeholder = view.bean.grind_setting || '刻度';
+  const origins = { manual: '本地标注', automatic: '新杯自动关联', source: 'Decaid 批次' };
+  $('#beanOrigin').textContent = view.bean.batch ? origins[view.bean.origin] + ' · ' + view.bean.batch : '选择豆档案中的批次或输入新批次。';
   updateEnjoyment();
   $('#clear').disabled = !view.review;
   $('#versions').hidden = !view.history.length;
@@ -600,6 +628,7 @@ function drawReview(review = view.review || {}) {
     $('#versions div').append(row);
   }
   dirty = false;
+  updateTools();
   $('#failure').hidden = true;
   $('#changes').textContent = view.version ? '已保存 · v' + view.version : '';
 }
@@ -612,15 +641,25 @@ function readReview() {
     else if (key === 'repeat') review[key] = value === 'true';
     else if (key !== 'rating') review[key] = key === 'state' ? value : Number(value);
   }
-  for (const input of form.querySelectorAll('input,textarea')) {
+  if (form.elements.golden.checked) review.golden = true;
+  for (const input of form.querySelectorAll('input:not([type=checkbox]),textarea')) {
     const value = input.type === 'text' ? input.value.trim() : input.value;
     if (value !== '') review[input.name] = input.type === 'number' ? input.valueAsNumber : value;
   }
   return review;
 }
 
+function updateTools() {
+  for (const button of document.querySelectorAll('.labTools button, #taste')) button.disabled = dirty;
+  $('#markGolden').disabled = dirty || !view.bean.eligible;
+  const excluded = $('#decision [data-value=excluded][aria-pressed=true]') || $('#qa [aria-pressed=true]');
+  form.elements.golden.disabled = !!excluded || (!view.bean.eligible && !view.review);
+  if (excluded) form.elements.golden.checked = false;
+}
+
 function markDirty() {
   dirty = true;
+  updateTools();
   $('#draftNote').hidden = false;
   $('#chatDraft').hidden = false;
   updateEnjoyment();
@@ -651,8 +690,8 @@ function lock(value) {
   }
 }
 
-function resetFilters() {
-  const params = new URLSearchParams(query);
+function resetFilters(values = query) {
+  const params = new URLSearchParams(values);
   for (const el of filters.elements) {
     if (!el.name) continue;
     if (el.type === 'checkbox') el.checked = params.has(el.name);
@@ -679,6 +718,7 @@ async function load(position, params, preferId) {
   page = result;
   query = params;
   dirty = false;
+  for (const button of document.querySelectorAll('.labTools button')) button.disabled = false;
   drawList();
   if (view) {
     drawDetail();
@@ -714,6 +754,14 @@ async function navigate(position = 0, params = query, preferId) {
   }
 }
 
+function writeReview(old, review) {
+  return request(reviewUrl(old.source_shot_id), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_instance: old.source_instance, base_revision_id: old.current_revision_id,
+                           expected_version: old.version, review }),
+  });
+}
+
 async function save(review, advance) {
   if (busy) return;
   clearTimeout(searchTimer);
@@ -724,14 +772,11 @@ async function save(review, advance) {
   const old = view;
   const nextId = page.items[idx() + 1]?.source_shot_id ?? page.next_id;
   try {
-    const saved = await request(reviewUrl(old.source_shot_id), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source_instance: old.source_instance, base_revision_id: old.current_revision_id,
-                             expected_version: old.version, review }),
-    });
+    const saved = await writeReview(old, review);
     Object.assign(old, saved);
     old.history.unshift(saved);
     drawReview();
+    updateInbox();
     notify(review ? '已保存 · v' + saved.version : '已清除，可从历史恢复');
     try {
       const target = advance && nextId ? nextId : old.source_shot_id;
@@ -791,7 +836,7 @@ async function reapplyDraft() {
     markDirty();
     const names = { ...sensory, ...measures, coffee_batch: '豆名或批次', grinder: '磨豆机', grind_setting: '研磨刻度',
                     state: '样本状态', rating: '评分', note: '备注', repeat: '复刻意愿',
-                    flavors: '风味', observations: '萃取观察', issues: '数据问题' };
+                    flavors: '风味', observations: '萃取观察', issues: '数据问题', palate: '口感', golden: '黄金萃取' };
     const conflicts = changed.length ? '双方都改过' + changed.map(key => names[key]).join('、') + '，已保留你的输入。' : '';
     $('#failure').replaceChildren(element('span', conflicts + '已加载最新版，请核对草稿后保存。'));
     $('#failure').hidden = false;
@@ -813,7 +858,7 @@ async function sync(token) {
     const result = await request('/api/v1/sync' + suffix, { method: 'POST' });
     if (result.held_deletions) notify(result.held_deletions + ' 杯从源端消失，已保留并等待核对。');
     else notify('已同步 ' + result.processed + ' 杯' + (result.error_count ? '，失败 ' + result.error_count + ' 杯' : ''));
-    if (!dirty && !busy && !$('#picker').open) await navigate(page?.offset || 0, query, view?.source_shot_id);
+    if (!dirty && !busy && !$('dialog[open]') && await refreshHistory()) updateInbox(true);
   } catch (error) {
     notify(error.message);
   } finally {
@@ -845,7 +890,7 @@ $('#more').onclick = () => {
   $('#advanced').hidden = !$('#advanced').hidden;
   $('#more').setAttribute('aria-expanded', !$('#advanced').hidden);
 };
-$('#refresh').onclick = () => { health().catch(error => notify(error.message)); navigate(page?.offset || 0, query, view?.source_shot_id); };
+$('#refresh').onclick = () => { health().catch(error => notify(error.message)); refreshLab(); };
 $('#back').onclick = () => navigate(page.offset - limit);
 $('#forward').onclick = () => navigate(page.offset + limit);
 $('#prev').onclick = () => navigate(page.offset + idx() - 1);
@@ -854,6 +899,11 @@ $('#sync').onclick = sync;
 $('#clear').onclick = () => { if (confirm('清除这杯标注？可从标注历史恢复。')) save(null, false); };
 form.onsubmit = event => {
   event.preventDefault();
+  if (form.elements.golden.checked && !form.elements.coffee_batch.value.trim() && (!view.bean.batch || view.bean.origin === 'manual')) {
+    $('#editSetup').click();
+    notify('请填写本杯豆批次后再收藏。');
+    return;
+  }
   if (!$('#save').disabled) save(readReview(), event.submitter === $('#advance'));
 };
 form.oninput = markDirty;
@@ -862,10 +912,55 @@ $('#rating').oninput = () => {
     button.setAttribute('aria-pressed', button.dataset.value === $('#rating').value);
   }
 };
-window.onbeforeunload = event => { if (dirty) { event.preventDefault(); event.returnValue = true; } };
+function refreshHistory(id = view?.source_shot_id) {
+  return navigate(page?.offset || 0, query, id);
+}
+
+function updateInbox(prompt = false) {
+  return lab.refreshTools(prompt).catch(error => notify(error.message));
+}
+
+async function refreshLab(id) {
+  if (await refreshHistory(id)) await updateInbox();
+}
+
+async function selectShot(id, source, nextMode = 'detail') {
+  if (busy || dirty) return;
+  if (page?.source_instance !== source) return notify('来源已变更，请刷新。');
+  clearTimeout(searchTimer);
+  const previous = mode;
+  mode = nextMode;
+  resetFilters('');
+  if (!await navigate(0, '', id)) {
+    mode = previous;
+    return;
+  }
+  if (view?.source_shot_id !== id) return notify('该杯已更新，请刷新。');
+  $('#detail').scrollTop = 0;
+  if (matchMedia('(max-width: 1060px)').matches) $('#detail').scrollIntoView();
+}
+
+const lab = createLab({ request, reviewUrl, writeReview, selectShot, refresh: refreshLab,
+  ready: () => !busy && !dirty && filterParams() === query, notify, palate: tags.palate });
+$('#taste').onclick = () => lab.openQuick(view.source_shot_id, view.source_instance);
+$('#openGolden').onclick = () => $('[data-mode=golden]').click();
+$('#markGolden').onclick = () => {
+  const review = { ...view.review, state: 'accepted' };
+  if (review.golden) delete review.golden;
+  else if (!view.bean.batch) {
+    $('#editSetup').click();
+    notify('请填写豆批次，勾选收藏并保存。');
+    return;
+  } else review.golden = true;
+  save(review, false);
+};
+window.onbeforeunload = event => {
+  if (dirty || ($('#quick').open && !$('#saveQuick').disabled)) { event.preventDefault(); event.returnValue = true; }
+};
 buildEditor();
 historyVersion = await health().catch(error => notify(error.message));
 await navigate();
+await updateInbox(true);
 if (autoSync) {
   const poll = async () => {
     try {

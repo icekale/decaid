@@ -5,6 +5,7 @@ import sqlite3
 from datetime import date
 from typing import Any
 
+from . import advice, diagnostics
 from .canonical import canonical_json, sha256_hex
 from .profiles import display_name
 from .rules import evaluate
@@ -63,22 +64,27 @@ CONTEXT_FIELDS = (
 )
 SENSORY = ("sweetness", "acidity", "bitterness", "body", "balance", "finish")
 TAGS = {
+    "palate": ("sour", "bitter", "thin", "dry", "balanced"),
     "flavors": ("citrus", "berry", "stone_fruit", "floral", "caramel", "chocolate", "nut", "spice", "fermented", "roasted"),
     "observations": ("spray", "channeling", "uneven", "fast", "slow", "blonding", "stalled"),
     "issues": ("sensor", "timing", "scale", "profile", "interrupted", "other"),
 }
 MEASUREMENTS = {"dose_g": 1000, "yield_g": 10000, "tds": 100, "ey": 100}
 SETUP_FIELDS = ("coffee_batch", "grinder", "grind_setting")
-LABEL_FIELDS = ("rating", "repeat", *SENSORY, *TAGS, *MEASUREMENTS, "note", *SETUP_FIELDS)
+LABEL_FIELDS = ("rating", "repeat", *SENSORY, *TAGS, *MEASUREMENTS, "note", *SETUP_FIELDS, "golden")
 
 
 def index_revision(db: sqlite3.Connection, revision_id: int, shot: dict, features: dict) -> None:
+    diagnostics.index_revision(db, revision_id, shot, features)
     workflow = shot.get("workflow")
     context = workflow.get("context") if isinstance(workflow, dict) else None
     context = context if isinstance(context, dict) else {}
     metadata = {key: context.get(key) for key in CONTEXT_FIELDS}
-    values = [str(metadata[key]) if type(metadata[key]) in (str, int, float) else None
-              for key in INDEX_FIELDS]
+    indexed = {key: str(value).strip() for key, value in metadata.items() if type(value) in (str, int, float)}
+    if not indexed.get("grinderModel"):
+        indexed["grinderModel"] = indexed.get("grinderId")
+    indexed["grinderSetting"] = advice.imported_setting(indexed.get("grinderSetting"))
+    values = [indexed.get(key) for key in INDEX_FIELDS]
     assessment = evaluate(features)
     adherence = assessment["profile_adherence"]
     db.execute(
@@ -116,9 +122,8 @@ def history(db: sqlite3.Connection, source: str, filters: dict[str, str],
         args.append(state)
     if term := filters.get("q", "").strip():
         db.create_function("display_name", 1, display_name, deterministic=True)
-        fields = ("coffee", "roaster", "batch", "grinder", "setting", "profile_title",
-                  "display_name(profile_title)", "source_shot_id",
-                  *(f"json_extract(review_json, '$.{field}')" for field in SETUP_FIELDS))
+        fields = ("coffee", "roaster", "batch", "lot", "bean_name", "bean_roaster", "mill", "dial", "grinder",
+                  "setting", "profile_title", "display_name(profile_title)", "source_shot_id")
         where.append("(" + " OR ".join(f"instr(lower({key}), lower(?))" for key in fields) + ")")
         args.extend([term] * len(fields))
     for key, operator in (("since", ">="), ("until", "<=")):
@@ -133,11 +138,15 @@ def history(db: sqlite3.Connection, source: str, filters: dict[str, str],
                 raise ValueError(f"invalid {key}")
             where.append(f"{field} >= ?")
             args.append(number)
-    if filters.get("quality") not in (None, "incomplete"):
+    if filters.get("quality") not in (None, "incomplete", "golden", "tasting"):
         raise ValueError("invalid quality")
+    if filters.get("quality") == "golden":
+        where.append("eligible AND golden = 1")
+    if filters.get("quality") == "tasting":
+        where.append("eligible AND rating IS NULL")
     if filters.get("quality") == "incomplete":
         where.append("complete = 0")
-    clause = " FROM current_reviews WHERE " + " AND ".join(where)
+    clause = " FROM lab_shots WHERE " + " AND ".join(where)
     total, reviewed = db.execute(
         "SELECT count(*), count(*) FILTER (WHERE state IN ('accepted', 'excluded'))" + clause, args
     ).fetchone()
@@ -154,8 +163,8 @@ def history(db: sqlite3.Connection, source: str, filters: dict[str, str],
     rows = db.execute(
         """SELECT source_shot_id, shot_timestamp, profile_title, soft_deleted_at,
                   coffee, roaster, grinder, setting, duration_seconds, consistency, complete,
-                  actual_dose_weight, actual_yield, state, rating, pressure_mae, flow_mae
-           FROM current_reviews LEFT JOIN outcome_labels ON revision_id = current_revision_id
+                  actual_dose_weight, actual_yield, state, rating, pressure_mae, flow_mae, lot, golden, bean_name
+           FROM lab_shots
            WHERE """ + " AND ".join(where) + f" ORDER BY {order}, source_shot_id LIMIT ? OFFSET ?",
         (*args, limit + 1, offset),
     ).fetchall()
@@ -209,8 +218,11 @@ def _validate(review: Any) -> None:
     for key in SENSORY:
         if key in review and (type(review[key]) is not int or not 1 <= review[key] <= 5):
             raise ValueError(f"invalid {key}")
-    if "repeat" in review and type(review["repeat"]) is not bool:
-        raise ValueError("invalid repeat")
+    for key in ("repeat", "golden"):
+        if key in review and type(review[key]) is not bool:
+            raise ValueError(f"invalid {key}")
+    if review.get("golden") and (review["state"] != "accepted" or review.get("issues")):
+        raise ValueError("golden shots require an accepted review without issues")
     for key, choices in TAGS.items():
         values = review.get(key, [])
         if (not isinstance(values, list) or any(tag not in choices for tag in values)
@@ -257,4 +269,9 @@ def save(db: sqlite3.Connection, source: str, shot_id: str, payload: Any) -> dic
             (source, shot_id, version + 1, revision,
              canonical_json(review) if review is not None else None, utc_now_iso()),
         )
+        if review and review.get("golden"):
+            eligible = db.execute("""SELECT 1 FROM lab_shots WHERE source_instance=? AND source_shot_id=?
+                                     AND eligible AND lot IS NOT NULL""", (source, shot_id)).fetchone()
+            if not eligible:
+                raise ValueError("golden shots require an eligible shot with a batch")
         return current(db, source, shot_id)

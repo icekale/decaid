@@ -62,7 +62,7 @@ export function showComparison(view, other) {
     if (current == null && reference == null) continue;
     rows.push(row([label, format(key, current), format(key, reference), difference(key, current, reference)]));
   }
-  const grind = item => item.advice.current?.grind || item.shot.workflow?.context?.grinderSetting || '—';
+  const grind = item => item.advice.current?.grind || item.bean.grind_setting || '—';
   if (grind(view) !== '—' || grind(other) !== '—') rows.push(row(['研磨刻度', grind(view), grind(other), '—']));
   const temps = item => item.advice.current?.temperatures.join(' → ') || '—';
   if (temps(view) !== '—' || temps(other) !== '—') rows.push(row(['配方温度 °C', temps(view), temps(other), '—']));
