@@ -1,0 +1,378 @@
+# Decaid Quality Lab (Phase 5)
+
+Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
+measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
+Docker container or a Python 3.11+ process with a CLI and HTTP API. Python uses only the standard
+library at runtime. The [design](../doc/plans/archive/quality-lab-phase-1/design.md) describes
+the telemetry and revision boundaries. The [web design](../doc/plans/archive/quality-lab-web/design.md)
+covers the Chinese history browser, interactive chart and local review queue.
+
+Open **http://127.0.0.1:8787/** after starting the service. Select **同步历史** for manual sync. Existing
+histories open offline as well. Choose **未标注** in the status filter to work through a queue.
+Hover, tap or use the arrow keys on the chart to inspect individual samples. Drag to zoom and
+select **全程** to reset. A dashed line follows the active pump target. Missing values break
+the line and gaps longer than both 0.8 seconds and three median sample intervals are shaded.
+The chart skips duplicate timestamps. Missing or reversed timestamps break the line.
+The review response reports counts by reason in `curve_skipped`. Mixed time bases suppress the
+chart. The stricter duration and process rules below still use the original frame sequence.
+
+For a pending shot, explicitly select **纳入分析** or **排除样本** to enable saving. Enter any
+observations and select **保存并下一杯**. The history header counts the current results. With
+filters cleared, it also shows how many shots have a confirmed review.
+**标注历史** restores an earlier review by saving a new version. Clearing a review records a
+new empty version. The default export includes each active shot's latest local review, including
+excluded and pending rows. Choose the desired review state before using an export for analysis.
+
+## Comparison and personal baseline
+
+Search by the original or Chinese profile title. History, detail and comparison display the
+Chinese names of bundled profiles. Hover over a name to see the original. Custom names pass
+through and exports retain the source title.
+
+- **双杯对比** opens the latest eligible earlier shot for this profile. Use **选择对比杯** to
+  search all active history for another reference. Both curves start at elapsed time zero.
+  Solid lines represent the current shot and dashed lines the reference. The phase background
+  belongs to the current shot. The table subtracts the reference from the current value.
+- **统计与基线** shows up to 10, 30 (default) or 100 earlier eligible shots from the same source
+  with the same original profile title. The graph places shots in chronological order at equal
+  intervals. Point at the chart or use the arrow keys to read values. The last point is the
+  current shot, excluded from the calculation. Change the metric to see time, recorded dose
+  and yield, yield divided by dose, consistency, pressure or flow error, or local rating.
+- **仅已纳入分析** restricts the reference group to accepted local reviews. The default includes
+  pending records. This selection also applies to the automatic comparison. Both modes skip
+  incomplete telemetry, invalid or nonpositive recorded yields, maintenance profiles, deleted,
+  excluded, stale and locally flagged records. Missing metrics are omitted individually. Dose must be positive for the
+  ratio. **标注粉量** can come from the workflow target. The detail, comparison and baseline
+  indicate matches with the target, which can affect the annotated brew ratio. Accepted local reviews supply the
+  rating and separate manual dose, yield, ratio, TDS and EY metrics. The manual ratio requires
+  both manual weights to be positive.
+  Offset timestamps are compared in UTC and local timestamps only to other local timestamps.
+  Each metric shows the count and arithmetic mean. At five valid values it also shows the
+  median and inclusive 25th–75th percentile range. These describe personal variation.
+
+## Personal rating estimates
+
+Open **评分预测** on a recent shot to see how many earlier ratings qualify. Search for the
+profile, select **纳入分析**, enter **总体评分** (0–10) and save each tasting you remember.
+A positive Decaid enjoyment score up to 10 can be copied into an empty draft for confirmation.
+Imported zeros can represent unset values. An explicitly saved local zero is a valid rating.
+Estimates are displayed separately from the editor. Each new review request recomputes them
+locally using the latest saved reviews. No model files or external services are needed.
+
+The training set uses earlier shots from the same source and exact original profile title,
+independent of the statistics window. Offset and local timestamps stay separate. Each shot
+contributes at most one current accepted, issue-free rating. The service skips stale, deleted,
+excluded, maintenance and incomplete records and invalid or zero annotated yields. Missing
+yield is allowed. All three sensor series must have at least 80% coverage. The six features
+are duration, mean and standard deviation of pressure and flow, and mean group temperature.
+Only telemetry enters the distance calculation. Different beans can share a profile.
+
+At 35 eligible ratings, validate the latest 20–30 ratings in save-time order. Each trial uses
+at least 15 ratings with strictly earlier extraction and save times, fits its own distance
+scales, and compares a five-neighbor mean with the training median. Save reviews in extraction
+order where possible. Reverse backfilling can leave too few trials. Require at least 20 usable
+trials, a strict win on at least 70% of them, and a decrease in mean absolute error of at least
+20% and 0.2 points. The displayed estimate also needs
+five neighbors within the distance limit. Click a neighbor to compare curves. Historical
+estimates reflect today's reviews of earlier shots, including later corrections. Replay
+measures agreement with the next saved rating. It cannot establish future tasting accuracy.
+See the [model design](../doc/plans/archive/quality-lab-phase-3/design.md) for distance scales
+and the [Phase 4 design](../doc/plans/archive/quality-lab-phase-4/design.md) for revised thresholds.
+The validation gate favors withholding estimates. Real but noisy preferences can still
+produce a `weak` result, even with a hundred ratings.
+
+## Next-shot adjustments
+
+Open **调参建议** for a saved espresso shot. **补录参数** opens **咖啡豆与研磨** in the local
+editor. Enter a consistent batch name, grinder and dial setting if the source omitted them.
+Add measured weights under **数据问题与实测值**, choose **纳入分析** and save. The service
+recomputes the advice on the next read. All adjustments are manual trials.
+
+- A saved spray, channeling or uneven-flow observation prompts a puck preparation check.
+  Check the scale and stop point if yield differs from the target by more than the larger
+  of 1 g and 5%. An explicit fast or slow observation suggests a small finer or coarser
+  adjustment respectively. A stalled shot counts as slow. Blonding alone gives no direction.
+  Conflicting observations need review.
+- Personal trials compare earlier accepted ratings under matching source, recipe steps,
+  machine context, bean, grinder and yield target. The active shot is held out. Use a
+  minimum of five ratings per setting, overlapping extraction periods and a one-point median
+  advantage. For each comparison split the pooled ratings as close to half as possible at
+  their median, keeping ties together. Compare the share of high ratings with a one-sided
+  Fisher exact test at 0.05 divided by the number of eligible alternatives. Rank passing
+  groups by median, sample size and recency. The test assumes exchangeable ratings and
+  the correction covers one comparison set. Repeated checks, aging beans and changing
+  technique can still produce misleading results. A longer history provides more chances
+  for a coincidental match. Confirm observations by tasting. Use the reference to compare curves.
+- Use a recorded dial setting, change the dose by at most 0.5 g, or shift every profile step
+  by the same amount up to 1 °C. Imported dial zero needs confirmation in the editor. Compare
+  manually measured doses only with measured doses, and workflow targets only with targets.
+  Manual yield takes precedence over annotated yield. Temperature comes from profile steps.
+  Decimal dial values such as 2.5, 2.50 and 2,5 share a group. Models and dial markings
+  can vary. Shared names can group separate batches or grinders.
+
+## Personal extraction assistant
+
+Select **萃取助手** on a shot. **本杯解读** summarizes duration, previous performance,
+weight relative to the goal, setpoint tracking and the next check. Try **和上一杯比？**
+then **那压力呢？**, or **下一杯怎么调？** followed by **为什么？**. Open the evidence link
+to inspect a comparison, the baseline, the adjustment or the rating model. **清空对话**
+restores the initial summary. Ask **上次打了几分？** for the latest eligible earlier shot's
+rating or **研磨刻度是多少？** for the current setting. Selecting another shot, refreshing,
+saving, reapplying a draft after a conflict or changing baseline scope resets the
+conversation. Drafts become evidence after saving.
+
+The browser uses a local character unigram and bigram index with inverse document
+frequency weights and cosine similarity to select a question type. It supports a bounded
+set of Chinese questions. Unfamiliar wording may need rephrasing. It formats answers
+from the selected review snapshot. The highest-rated reference comes from the active
+baseline window. Prediction and adjustment use their own eligibility rules. The assistant
+keeps up to 20 turns in tab memory. Questions stay in the browser. The package runs
+without a remote model, API key, inference server or access to machine controls.
+See the [assistant design](../doc/plans/archive/quality-lab-phase-5/design.md).
+
+## Run with Docker Compose
+
+Run these commands from the repository root. Replace `192.168.1.50` with the numeric IP of the
+Decaid device as reachable **from Docker**. Use the host's LAN address if Decaid runs on the
+Docker host. Decaid's Host check admits numeric addresses. Custom names such as
+`host.docker.internal` require DNS resolution and an entry in Decaid's allowed host names.
+
+```bash
+export DECAID_BASE_URL=http://192.168.1.50:8080
+docker compose -f quality_lab/docker-compose.yml up -d --build --wait
+curl -fsS -X POST http://127.0.0.1:8787/api/v1/sync
+curl -fsS http://127.0.0.1:8787/api/v1/source-shots
+```
+
+Use a `source_shot_id` from the list, percent-encoded as a path segment. For example, `a/b`
+becomes `a%2Fb`. Replace `SHOT_ID` below with that value.
+
+```bash
+curl -fsS http://127.0.0.1:8787/api/v1/source-shots/SHOT_ID/features
+curl -fsS http://127.0.0.1:8787/api/v1/source-shots/SHOT_ID/assessment
+curl -fsS 'http://127.0.0.1:8787/api/v1/export?format=csv' -o /tmp/quality-lab-shots.csv
+docker compose -f quality_lab/docker-compose.yml down
+```
+
+Compose publishes only `127.0.0.1:8787`. The service runs as UID 10001 and keeps SQLite in the
+named volume `quality_lab_data` across container replacement and `down`. The API provides access
+to the complete shot records, including annotations, with no built-in authentication or TLS.
+
+## Run with Python
+
+Run from the repository root. A local Decaid process normally listens on port 8080.
+
+```bash
+export DECAID_BASE_URL=http://127.0.0.1:8080
+python3 -m quality_lab sync
+python3 -m quality_lab export --format csv --output quality_lab/data/shots.csv
+python3 -m quality_lab export --format json --output quality_lab/data/shots.json
+python3 -m quality_lab serve
+```
+
+`sync --base-url URL` overrides the source URL for one run. Exit code 0 includes partial success,
+so check the summary's `status` and `errors`. A failed listing or busy database returns 1.
+Configuration errors return 2. File exports replace the destination atomically after a successful
+write in the destination directory. Omitting `--output` writes the export to stdout.
+
+## Configuration
+
+| Environment variable | Default | Use |
+| --- | --- | --- |
+| `DECAID_BASE_URL` | Unset | Explicit Decaid HTTP or HTTPS URL. When unset, discovery can select one service from the configured private subnets. |
+| `QUALITY_LAB_DISCOVERY_SUBNETS` | Unset | Comma-separated private CIDR ranges, such as `192.168.5.0/24`. Discovery validates `/api/v1/manifest` and `/api/v1/info` before selecting a host. |
+| `QUALITY_LAB_DISCOVERY_PORT` | `8080` | Decaid API port used during discovery. |
+| `QUALITY_LAB_DISCOVERY_TIMEOUT_SECONDS` | `0.5` | Per-host discovery timeout. |
+| `QUALITY_LAB_SOURCE_ID` | `decaid-local` | Give each Decaid instance its own stable ID. Reusing one ID across devices reconciles their records as a single history. |
+| `QUALITY_LAB_SYNC_INTERVAL_SECONDS` | `0` | Manual sync by default. A positive integer starts a full sync at server startup and sets the wait after each attempt, including failures. |
+| `QUALITY_LAB_INCREMENTAL_INTERVAL_SECONDS` | `0` | Set `10` to check for saved shots every ten seconds. Works with an explicit URL or LAN discovery. |
+| `DECAID_API_TOKEN` | Unset | Optional bearer token for explicit URLs only. Discovery and its history requests are anonymous. For remote token use, configure an HTTPS source. Plain HTTP sends the bearer in clear text and logs a warning. |
+| `QUALITY_LAB_DB` | `quality_lab/data/quality_lab.sqlite3` | SQLite path. Compose uses `/data/quality_lab.sqlite3`. |
+| `QUALITY_LAB_HOST` | `127.0.0.1` | Python listener. The container listens on `0.0.0.0` internally. |
+| `QUALITY_LAB_PORT` | `8787` | Python listener port. Compose maps 8787 to the local host. |
+
+For hourly reconciliation set `QUALITY_LAB_SYNC_INTERVAL_SECONDS=3600` alongside the base URL or
+discovery subnet before starting the service. Check `/health` for `last_sync.status` and the
+`discovery` object. `GET /api/v1/discovery?refresh=1` forces a new bounded scan. Discovery selects
+only a single validated Decaid service. Zero or multiple candidates leave history untouched.
+
+The Compose configuration in this directory stores history in `/data/quality_lab.sqlite3`.
+The container health check tests the local service and database independently of Decaid availability.
+
+## Automatic incremental sync
+
+For LAN discovery on Unraid, set the local subnet and interval in the service environment.
+Recreate the Quality Lab container after changing these values.
+
+```dotenv
+QUALITY_LAB_DISCOVERY_SUBNETS=192.168.5.0/24
+QUALITY_LAB_INCREMENTAL_INTERVAL_SECONDS=10
+QUALITY_LAB_SYNC_INTERVAL_SECONDS=0
+```
+
+The server checks the latest five saved shots with `GET /api/v1/shots?limit=5`. It sends the last
+successful ETag in `If-None-Match`. An unchanged page normally returns 304. On startup, a changed
+page, recovery, or a five-minute interval, the worker compares `/shots/ids` with active IDs in
+SQLite. It fetches details for missing or returning shots and recent shots with changed metadata.
+An empty database imports all IDs on the first pass. A failed or partial pass retries from a fresh
+page. Discovery retries after a minute when a device is unavailable. Each discovered address has
+its own history. The worker pauses if a nonempty listing has no IDs in common with active history.
+
+Check `/health` for `incremental_sync.status`, `checked_at`, `processed` and `changed_at`. This status
+covers the running worker. The persisted `last_sync` describes the last full reconciliation.
+A visible tab checks for published changes every five seconds and defers reloads while a review
+has unsaved changes. Use **全量同步** to reconcile older edits, measurement-only changes or
+removals. Full sync and incremental sync share one lock. Only full sync can mark records deleted.
+
+## HTTP API
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/health` | Database schema version, source, discovery, full and incremental sync status |
+| GET | `/` | Offline web workspace and same-origin static assets under `/ui/` |
+| GET | `/api/v1/history` | Filtered, paginated shot summaries and review counts |
+| GET | `/api/v1/source-shots/{id}/review` | Context, curve, features, rules, reviews, comparison metrics, baseline, estimate and adjustment advice |
+| POST | `/api/v1/source-shots/{id}/review` | Append a local review or clear the current review |
+| POST | `/api/v1/sync` | Start one sync and wait for its summary |
+| GET | `/api/v1/source-shots?limit=50&offset=0` | `total` and `items`, newest first. Limit ranges from 1 to 200. |
+| GET | `/api/v1/source-shots/{id}` | Canonical shot JSON, current revision and revision history |
+| GET | `/api/v1/source-shots/{id}/features` | Telemetry features and recorded outcome labels |
+| GET | `/api/v1/source-shots/{id}/assessment` | Rules evaluated for the current revision |
+| GET | `/api/v1/export?format=json` | All current shots with metadata, features and assessment. Use `format=csv` for tabular data. |
+
+Append `include_deleted=true` to shot and export queries, or pass `--include-deleted` to CLI export,
+to see soft-deleted records. These records otherwise return 404 on individual routes.
+
+JSON errors have `error.code`, `error.message` and optional `error.details`. A busy sync returns
+409, missing source configuration returns 400, and a failed ID listing returns 502. A partial
+sync returns 200 with `status` set to `partial` and per-shot errors.
+
+## Local reviews
+
+Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
+bound to loopback. Source credentials are supplied to the Python client through its environment.
+The first launch upgrades schema v1 to v2 and indexes existing revisions in one transaction.
+
+History accepts `q` (coffee, roaster, batch, profile, grinder, setting or ID), `since` and `until`
+(inclusive recorded dates, YYYY-MM-DD), `min_rating`, `min_pressure` and `min_flow` (mean absolute
+setpoint errors in bar and mL/s), `quality=incomplete`, `state` (pending, accepted, stale or excluded),
+`sort` (newest, oldest, rating, consistency, pressure or flow), `limit`, `offset` and `include_deleted`.
+`focus` selects the page containing the specified shot within those results. `next_id` identifies
+the first shot of the following page, if present.
+
+History items and review GET responses include `profile_display` alongside `profile_title`. The
+review GET accepts `window=10|30|100` and `accepted_only=true|false`. Its `metrics` describe the
+selected shot. The `baseline` object includes the window, selection flag, minimum sample count,
+chronological `shots` with metrics, and per-metric summaries in `baseline.metrics`. Consistency
+uses a 0–1 fraction. `low`, `median` and `high` are omitted below the minimum.
+
+The `prediction` object reports `status`, `minimum`, eligible `samples`, preliminary `earlier`
+records and `stale` rating count. When validation runs, `validation` includes its `window`,
+usable `count`, `minimum`, `wins`, `mae` and `median_mae`. Only `ready` returns a numeric `score` and five
+`neighbors`. Other states return a null score and empty list. Review GETs read a consistent
+SQLite snapshot. Cache misses on reads recompute in memory. Startup repairs missing or
+obsolete telemetry caches and their indexes. Sync uses only GET requests to Decaid.
+
+The `advice` object reports a `status` and, for eligible records, `current` setup, `missing`
+fields and group `minimum`. A `yield` check includes `yield_tolerance` in grams. A `separated`
+result indicates disjoint extraction periods. Both `hold` and `trial` report `candidates`,
+the number of eligible alternative settings. A `trial` includes the single `parameter`, `suggested` value,
+`control` and `alternative` counts and medians, and a `reference` shot. For temperature the
+suggested value is the first step in °C. Apply the same offset to the other steps.
+
+POST JSON with content type `application/json`, at most 64 KiB. Copy `source_instance`,
+`current_revision_id` and `version` from the GET response into `source_instance`, `base_revision_id`
+and `expected_version` respectively. Send the complete replacement review or `null` to clear.
+
+```json
+{
+  "source_instance": "decaid-local",
+  "base_revision_id": 42,
+  "expected_version": 0,
+  "review": {"state": "accepted", "rating": 8.5, "repeat": true, "sweetness": 4, "flavors": ["citrus"]}
+}
+```
+
+Only the review state (accepted or excluded) is required. Optional fields include rating (0–10),
+repeat (boolean), six sensory values (integers 1–5), flavor, observation and data issue tags,
+manual dose and yield (g), TDS and EY (%) and a plain text note (up to 4,000 characters).
+Optional `coffee_batch`, `grinder` and `grind_setting` are printable, nonblank strings up to
+120 characters. History search and exports include these local fields.
+See [field names, ranges and allowed tags](reviews.py). A changed shot or concurrent edit returns
+409. Choose **将草稿应用到最新版** to reapply edited fields to the latest review, check the
+highlighted conflicts and save explicitly. **加载最新版** discards the draft after confirmation.
+Drafts live in the current tab. During publication the writer waits up to one second, then returns
+409 for retry. A telemetry, profile, target, coffee or grinder change marks the
+previous review stale until reconfirmed. An annotation-only change keeps the prior review state.
+Soft-deleted shots retain read-only review history. JSON export schema v2 adds `local_review`.
+CSV adds `local_*` columns. Imported annotations and local values keep independent provenance.
+
+## Full read-only synchronization
+
+1. Fetch all IDs using `GET /api/v1/shots/ids`. A listing failure preserves the last good
+   history and success time. A SQLite sidecar lock serializes CLI, manual HTTP and periodic syncs.
+   Each sync stages the downloaded canonical records in a temporary file. Local reviews can be
+   saved during network requests. Publishing the staged batch holds the main database write lock.
+2. Fetch each distinct ID with `GET /api/v1/shots/{id}`. Every run costs one listing plus one
+   request per shot before retries. Decaid's list endpoint omits measurements. The client rejects
+   redirects, malformed JSON, duplicate keys, non-finite numbers and responses over 32 MiB.
+3. Compare SHA-256 hashes of compact, sorted-key UTF-8 JSON. `source_shots` points to an immutable
+   `source_shot_revisions` row per distinct snapshot and source. A reversion reuses its original
+   revision. Edits between syncs are visible only in their latest form.
+4. Reuse `shot_features` when source, shot ID, extractor version and `feature_input_hash` match.
+   The input includes measurements, profile, recorded workflow machine, the three workflow
+   targets and stop reason. Annotation edits add a revision and its `outcome_labels` while
+   reusing the telemetry. Assessments carry rule and extractor versions and are computed on read.
+5. Soft-delete absent IDs and shots returning 404. Restore them on a later successful fetch.
+   Other per-shot failures roll back only that shot. Commit the reconciliation and `sync_state`
+   together. An interrupted transaction leaves the previous committed snapshot available.
+
+If over half of the previously active records disappear, including an empty ID listing, the
+service holds the entire batch and reports `partial` with `held_deletions`. A single listed shot
+that explicitly returns 404 keeps the existing per-shot deletion behavior. Check the configured
+source and retry a normal sync first. If the change is intended, select **核对同步** or supply
+the returned `deletion_token` with `sync --confirm-deletions TOKEN` or
+`POST /api/v1/sync?confirm_deletions=TOKEN`. This fetches the source again. Confirmation
+applies to the same source, listed IDs and missing records with the same source revisions.
+Scheduled syncs never confirm a held batch.
+
+## Reading the results
+
+- **Time and phases.** Frame intervals use adjacent machine timestamps. Local times retain their
+  wall-clock values. Offset-bearing times are normalized to UTC. Missing, duplicate, decreasing
+  or mixed local/offset timestamps suppress duration, phase totals and flow integration. Each
+  valid interval belongs to its starting espresso substate, `preinfusion` or `pouring`. Phase
+  coverage is the fraction of total time assigned. Unobserved phases remain null. The shot's
+  own offset-bearing timestamp determines history order.
+- **Machine measurements.** Flow in mL/s, pressure in bar and group and mix temperature in °C
+  have separate coverage and statistics. Check `issues` for missing data and profile frame jumps.
+- **Setpoint tracking.** A legal `profileFrame` selects the active step's pump mode. On observed
+  preinfusion and pouring frames, compare pressure to `machine.targetPressure` or flow to
+  `machine.targetFlow`. Skip unknown modes and missing targets. Each channel reports absolute,
+  signed and root-mean-square errors. Coverage counts comparisons across all recorded frames.
+- **Process consistency.** The fit is one minus the mean of `abs(measured - target) / max(abs(target), 1)`,
+  clamped to [0, 1]. The denominator floor is 1 bar or 1 mL/s. The `process_consistency.subscore`
+  additionally requires a valid duration, two comparisons, at least 80% comparison coverage and
+  at least 80% mean coverage across timestamps, flow, pressure and group temperature. These are
+  initial rule thresholds. Inspect `missing_data_reasons` when the subscore is null. This score
+  describes setpoint tracking only. Flavor, TDS and EY require independent observations.
+- **Scale.** Count machine frames carrying a valid scale sample less than two seconds away in
+  either direction. Deduplicate those samples by scale timestamp for weight (g) and estimated
+  weight flow (g/s). The output includes sample age, stale and repeated frame counts and a
+  `scale_interrupted` issue if readings disappear after a usable sample.
+- **Volume and yield.** Machine-side water volume is an estimate in mL. Use the last valid
+  monotonic volume counter when available, then fall back to trapezoidal flow integration over
+  valid adjacent samples. The counter can start at a profile-specific step. Integration covers
+  available flow intervals and reports coverage separately. Beverage yield in grams comes
+  exclusively from `annotations.actualYield`. Missing values are null in JSON and blank in CSV.
+- **Labels.** Record tasting enjoyment in Decaid and enter TDS or EY when independently available.
+  Sync again to capture the annotations with their source revision. `actualDoseWeight` may have
+  been copied from the target dose. The labels preserve Decaid's numeric values, including any
+  historical scale differences. Check those before comparing enjoyment across imports.
+
+## Tests
+
+From the repository root with Python 3.11+ and pytest installed, run
+`python3 -m pytest -q quality_lab/tests`. Tests use a local HTTP fixture and temporary SQLite files.
+Run `node --test quality_lab/tests/assistant.test.mjs` with Node 22.7+ for local question
+routing, follow-ups, evidence and scoring gates.

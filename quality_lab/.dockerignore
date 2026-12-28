@@ -1,0 +1,6 @@
+*
+!*.py
+!ui/
+!ui/*.html
+!ui/*.js
+!ui/*.css

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quality Lab · 萃取工作台</title>
+  <link rel="stylesheet" href="/ui/style.css">
+  <script type="module" src="/ui/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="filter" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+    <symbol id="syncIcon" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="cup" viewBox="0 0 24 24"><path d="M3 8h14v5a7 7 0 0 1-14 0ZM17 9h2a3 3 0 1 1-2 6M7 3v2m5-2v2M3 21h16"/></symbol>
+  </svg>
+  <header>
+    <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10"/><path d="M6 23h4c4 0 4-14 8-14s3 18 7 18c2 0 2-5 5-5"/></svg>Quality Lab</div>
+    <span class="source" id="source"></span>
+    <span id="lastSync"></span>
+    <button id="sync" disabled><svg><use href="#syncIcon"/></svg>同步历史</button>
+    <details class="menu"><summary><svg><use href="#down"/></svg>导出</summary>
+      <div><a href="/api/v1/export?format=csv" download>全部记录 · CSV</a><a href="/api/v1/export?format=json" download>全部记录 · JSON</a></div>
+    </details>
+  </header>
+  <main>
+    <aside id="sidebar">
+      <div class="bar"><h2>萃取历史 <small id="total"></small></h2><button class="link" id="refresh">刷新</button></div>
+      <button id="held" hidden></button>
+      <form id="filters">
+        <div class="bar"><label class="search"><svg><use href="#search"/></svg><input type="search" name="q" aria-label="搜索历史" placeholder="豆名、配方、研磨…"></label>
+          <button type="button" id="more" aria-expanded="false" title="更多筛选" aria-label="更多筛选"><svg><use href="#filter"/></svg></button>
+        </div>
+        <div id="advanced" hidden>
+          <label>开始日期<input type="date" name="since"></label><label>结束日期<input type="date" name="until"></label>
+          <label>最低评分<input type="number" name="min_rating" min="0" max="10" step="any"></label>
+          <label>数据完整性<select name="quality"><option value="">全部</option><option value="incomplete">不完整</option></select></label>
+          <label>压力偏差 ≥ bar<input type="number" name="min_pressure" min="0" max="1000" step="any"></label>
+          <label>流量偏差 ≥ mL/s<input type="number" name="min_flow" min="0" max="1000" step="any"></label>
+          <label class="check"><input type="checkbox" name="include_deleted" value="true">含源端已删除</label>
+          <button type="reset">清除筛选</button>
+        </div>
+        <div class="bar">
+          <select name="state" aria-label="标注状态"><option value="">全部状态</option><option value="pending">未标注</option><option value="accepted">已标注</option><option value="stale">待复核</option><option value="excluded">已排除</option></select>
+          <select name="sort" aria-label="排序"><option value="newest">最近优先</option><option value="oldest">最早优先</option><option value="rating">评分最高</option><option value="consistency">一致性最高</option><option value="pressure">压力偏差最大</option><option value="flow">流量偏差最大</option></select>
+        </div>
+      </form>
+      <nav id="shots" aria-label="萃取列表"></nav>
+      <div class="bar pager"><button disabled id="back" aria-label="上一页"><svg class="prev"><use href="#arrow"/></svg></button><span id="page"></span><button disabled id="forward" aria-label="下一页"><svg><use href="#arrow"/></svg></button></div>
+    </aside>
+    <section id="empty"><svg><use href="#cup"/></svg><h1>正在读取历史</h1><p></p><button hidden></button></section>
+    <article id="detail" hidden>
+      <div class="bar"><span id="stamp"></span><div class="pair"><button id="prev"><svg class="prev"><use href="#arrow"/></svg>上一杯</button><button id="next">下一杯<svg><use href="#arrow"/></svg></button></div></div>
+      <h1 id="coffee"></h1><p id="context"></p>
+      <div id="workspace" class="options" role="group" aria-label="分析视图">
+        <button data-mode="detail" aria-pressed="true">萃取详情</button>
+        <button data-mode="compare" aria-pressed="false">双杯对比</button>
+        <button data-mode="stats" aria-pressed="false">统计与基线</button>
+        <button data-mode="predict" aria-pressed="false">评分预测</button>
+        <button data-mode="adjust" aria-pressed="false">调参建议</button>
+        <button data-mode="assistant" aria-pressed="false">萃取助手</button>
+      </div>
+      <section id="assistant" class="card" hidden aria-label="萃取助手">
+        <div class="bar">
+          <h2>本杯解读</h2>
+          <button class="link" id="resetChat" hidden>清空对话</button>
+        </div>
+        <div id="conversation" role="log" aria-label="本杯问答"></div>
+        <div id="prompts" aria-label="推荐问题"></div>
+        <form id="ask">
+          <input id="question" placeholder="问问这杯的参数、表现或口感…" aria-label="向萃取助手提问" maxlength="240" autocomplete="off" required>
+          <button class="primary">提问<svg><use href="#arrow"/></svg></button>
+        </form>
+        <p id="chatDraft" hidden>回答基于已保存的记录，保存草稿后会更新。</p>
+        <small>问题只在当前浏览器处理。换杯或刷新后清空对话。</small>
+      </section>
+      <section id="advice" hidden aria-label="调参建议">
+        <section class="card">
+          <div class="bar"><h2>下一杯</h2><small id="basis"></small></div>
+          <strong id="action"></strong>
+          <p id="why"></p>
+          <p id="draftNote" hidden>当前建议基于已保存的记录，保存草稿后会重新计算。</p>
+        </section>
+        <section class="card" id="evidence" hidden>
+          <h2>同条件历史评分</h2>
+          <dl></dl>
+          <p></p>
+          <button id="compareTrial"></button>
+        </section>
+        <section class="card" id="settings">
+          <div class="bar"><h2>本杯参数</h2><button class="link" id="editSetup">补录参数</button></div>
+          <dl></dl>
+          <p id="gapsInSetup"></p>
+        </section>
+        <details class="card" id="method">
+          <summary>如何选择下一杯的参数？</summary>
+          <p>先检查布粉和出液量，再看你标注的出液速度。没有明确异常时，比较更早的同配方记录。</p>
+          <p>按咖啡豆、磨豆机和目标液重匹配，只比较一个参数有变化且萃取时段重叠的两组。粉量差最多 0.5 g，配方温度只比较各段统一变化且相差最多 1 °C 的情况。</p>
+          <p>每组至少 5 杯，评分中位数相差至少 1 分，并通过高分占比的精确检验才展示历史对照。候选设置越多，筛选越严格。</p>
+          <p>历史评分差异可能受豆龄和操作影响。试做后请按实际口感评分。</p>
+        </details>
+      </section>
+      <section id="prediction" hidden aria-label="评分预测">
+        <section class="card">
+          <div class="bar"><h2>个人评分预测</h2><small id="savedRating"></small></div>
+          <strong id="estimate"></strong>
+          <p id="reason"></p>
+          <div id="pool">
+            <div class="bar"><b>同配方有效评分</b><span id="sampleCount"></span></div>
+            <progress aria-label="首次验证进度"></progress>
+            <p id="sampleNote"></p>
+          </div>
+        </section>
+        <section class="card" id="validation" hidden>
+          <div class="bar"><h2>历史验证</h2><small></small></div>
+          <dl></dl>
+          <p>每次验证只参考萃取时间和评分保存时间都更早的记录。平均绝对误差越小，预测越接近你的打分。</p>
+        </section>
+        <section class="card" id="neighbors" hidden>
+          <h2>相似萃取</h2>
+          <div></div>
+        </section>
+        <details class="card">
+          <summary>评分是怎么算的？</summary>
+          <p>只看同一来源、同一配方且比本杯更早的萃取。用这些杯子目前已确认的评分重新估算，补录和修改评分也会影响结果。</p>
+          <p>根据时长、压力和流量的均值与波动、平均冲煮头温度，找出最相似的 5 杯，取评分平均值。至少验证 20 杯，模型在其中至少 70% 的杯次更准，且平均误差较历史中位数减少至少 20% 和 0.2 分时才显示预测。</p>
+          <p>每杯只用最新的有效评分。待复核、标有数据问题或遥测不全的样本会被跳过。本杯的评分只用于对照。</p>
+        </details>
+      </section>
+      <div id="metrics"></div>
+      <section id="comparison" hidden>
+        <div class="bar"><h2>对比杯</h2><button id="choose">选择对比杯</button></div>
+        <p id="reference" role="status"></p>
+      </section>
+      <section class="card chart">
+        <div class="bar"><h2>萃取曲线</h2><div class="pair"><button id="zoomOut" aria-label="缩小">−</button><button id="zoomIn" aria-label="放大">+</button><button id="resetZoom">全程</button></div></div>
+        <div id="legend"></div>
+        <div id="plot"><canvas tabindex="0" aria-label="萃取曲线，用左右键查看采样点"></canvas><div id="tooltip" hidden></div></div>
+        <p id="noCurve" hidden>缺少有效的连续时间轴，无法绘制曲线。</p>
+        <div id="chartFoot"><span id="lineKey">虚线为目标值</span><span id="gaps"></span><span>拖动放大 · 双击复位</span></div>
+      </section>
+      <section id="stats" hidden>
+        <div class="bar" id="scope">
+          <h2>个人基线</h2>
+          <label><input id="acceptedOnly" type="checkbox">仅已纳入分析</label>
+          <select id="window" aria-label="历史样本上限"><option value="10">最近 10 杯</option><option value="30" selected>最近 30 杯</option><option value="100">最近 100 杯</option></select>
+        </div>
+        <p id="cohort"></p>
+        <section class="card" id="trendPanel">
+          <div class="bar"><h2>历史趋势</h2><select id="metric" aria-label="趋势指标"></select></div>
+          <div id="trendValues"></div>
+          <canvas id="trend" tabindex="0" aria-label="按萃取时间从早到晚排列，用左右键查看每杯数值"></canvas>
+          <div class="bar" id="trendKey"><small>浅色带为中间 50% · 虚线为中位数</small><output id="reading"></output></div>
+        </section>
+      </section>
+      <section class="card" id="numbers" hidden>
+        <h2></h2>
+        <div class="tableScroll"><table><thead></thead><tbody></tbody></table></div>
+        <p class="footnote"></p>
+      </section>
+      <div class="info">
+        <section class="card"><div class="bar"><h2>过程分析</h2><small id="rule"></small></div><dl id="analysis"></dl><details id="issues"><summary></summary><p></p></details></section>
+        <section class="card"><div class="bar"><h2>Decaid 注释</h2><small>只读</small></div><dl id="original"></dl><p id="originalNote"></p><details id="extras"><summary>其他记录</summary><pre></pre></details></section>
+      </div>
+      <p class="footnote" id="identity"></p>
+    </article>
+    <section id="editor" hidden>
+      <div class="bar"><h2>本地标注</h2><span id="status"></span></div>
+      <p id="warning" hidden></p>
+      <form id="review">
+        <fieldset id="fields">
+          <div id="decision" class="options"></div>
+          <small id="pick">请先选择是否纳入分析</small>
+          <div class="bar"><label for="rating">总体评分</label><span><input type="number" name="rating" id="rating" step="any" min="0" max="10" placeholder="—"> / 10</span></div>
+          <div id="scores" class="options"></div>
+          <button type="button" id="useEnjoyment" hidden></button>
+          <div class="bar"><b>愿意复刻</b><div class="options" id="repeat"></div></div>
+          <details open><summary>感官评价 <small>1 – 5</small></summary><div id="sensory"></div></details>
+          <details><summary>风味与萃取观察</summary><div id="tasting"></div></details>
+          <details id="setupFields"><summary>咖啡豆与研磨</summary>
+            <label>豆名或批次<input name="coffee_batch" maxlength="120" placeholder="同一批次请用相同名称"></label>
+            <div class="bar">
+              <label>磨豆机<input name="grinder" maxlength="120"></label>
+              <label>研磨刻度<input name="grind_setting" maxlength="120"></label>
+            </div>
+            <small>留空时使用 Decaid 记录。纳入分析并保存后用于调参对比。</small>
+          </details>
+          <details><summary>数据问题与实测值</summary><div id="qa"></div><div id="measurements"></div><small>纳入分析后，实测值在对比和基线中单独显示。未测请留空。</small></details>
+          <label class="note">品饮备注<textarea name="note" rows="3" maxlength="4000" placeholder="记录风味、口感或下一杯的调整…"></textarea></label>
+        </fieldset>
+        <details id="versions"><summary>标注历史 <small></small></summary><div></div></details>
+        <div class="actions">
+          <div id="failure" role="alert" hidden></div>
+          <div class="bar"><button id="clear" type="button" class="link">清除标注</button><span id="changes"></span></div>
+          <div class="bar"><button id="save" type="submit">保存</button><button id="advance" class="primary" type="submit">保存并下一杯<svg><use href="#arrow"/></svg></button></div>
+        </div>
+      </form>
+    </section>
+  </main>
+  <dialog id="picker" aria-labelledby="pickTitle">
+    <div class="bar"><h2 id="pickTitle">选择对比杯</h2><button id="closePicker">取消</button></div>
+    <input type="search" id="findShot" aria-label="搜索对比杯" placeholder="搜索配方、豆名或研磨刻度" autofocus>
+    <div id="candidates"></div>
+    <div class="bar pager"><button id="earlierPage">上一页</button><small id="pickerPage" role="status"></small><button id="laterPage">下一页</button></div>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

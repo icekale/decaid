@@ -1,0 +1,23 @@
+services:
+  quality-lab:
+    build: .
+    image: decaid-quality-lab:0.8.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      QUALITY_LAB_SOURCE_ID: ${QUALITY_LAB_SOURCE_ID:-decaid-local}
+      DECAID_BASE_URL: ${DECAID_BASE_URL:-}
+      DECAID_API_TOKEN: ${DECAID_API_TOKEN:-}
+      QUALITY_LAB_DB: /data/quality_lab.sqlite3
+      QUALITY_LAB_PORT: "8787"
+      QUALITY_LAB_SYNC_INTERVAL_SECONDS: ${QUALITY_LAB_SYNC_INTERVAL_SECONDS:-0}
+      QUALITY_LAB_INCREMENTAL_INTERVAL_SECONDS: ${QUALITY_LAB_INCREMENTAL_INTERVAL_SECONDS:-0}
+      QUALITY_LAB_DISCOVERY_SUBNETS: ${QUALITY_LAB_DISCOVERY_SUBNETS:-}
+      QUALITY_LAB_DISCOVERY_PORT: ${QUALITY_LAB_DISCOVERY_PORT:-8080}
+      QUALITY_LAB_DISCOVERY_TIMEOUT_SECONDS: ${QUALITY_LAB_DISCOVERY_TIMEOUT_SECONDS:-0.5}
+    volumes:
+      - quality_lab_data:/data
+
+volumes:
+  quality_lab_data:
