@@ -82,18 +82,22 @@ def test_v2_upgrade_preserves_review_and_source(db_path, fake_decaid):
         db.executescript(store.SCHEMA_SQL + reviews.SCHEMA_SQL)
         db.execute("PRAGMA user_version=2")
         shot = espresso(1)
+        shot["workflow"]["context"]["grinderSetting"] = "00.00"
         db.execute("INSERT INTO source_shots(source_instance,source_shot_id,first_seen_at,last_seen_at) VALUES ('old','1','a','b')")
         revision = store.insert_revision(db, source_instance="old", shot_id="1", canonical_json_text=store.canonical_json(shot),
                                          canonical_hash="hash", feature_input_hash="input", shot=shot, fetched_at="now")
         db.execute("UPDATE source_shots SET current_revision_id=?,shot_timestamp=?,profile_title=?",
                    (revision, shot["timestamp"], shot["workflow"]["profile"]["title"]))
-        db.execute("INSERT INTO shot_index(revision_id,context_hash,complete) VALUES (?, 'legacy',1)", (revision,))
+        db.execute("INSERT INTO shot_index(revision_id,context_hash,complete,setting) VALUES (?, 'legacy',1,'00.00')",
+                   (revision,))
         db.execute('''INSERT INTO review_events VALUES ('old','1',1,?, '{"state":"accepted","rating":0}', 'now')''', (revision,))
         store.init_db(db)
         store.init_db(db)
         view = store.review_detail(db, "old", "1", False)
         assert db.execute("PRAGMA user_version").fetchone()[0] == 3
         assert view["version"] == 1 and view["review"]["rating"] == 0
+        assert view["bean"]["grind_setting"] is None
+        assert view["shot"]["workflow"]["context"]["grinderSetting"] == "00.00"
         assert view["diagnostics"]["status"] == "collecting"
         assert view["current_revision_id"] == revision
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -213,14 +217,15 @@ def test_grinder_defaults_search_and_batch_trends(api, db, fake_decaid):
     assert _post(url, body, Origin="https://elsewhere.invalid")[0] == 403
     assert _post(url, body)[0] == 200
     stamp = datetime.now(timezone.utc).isoformat()
-    shots = fake_decaid.shots = {str(i): espresso(i, batch=None, stamp=stamp) for i in range(8)}
-    for shot, setting in zip(shots.values(), ("0", "0.0", "0,0", "0，00", "0.000", "3.5", "0.0", "0.0")):
+    settings = ("0", "0.0", "0,0", "0，00", "0.000", "3.5", "0.0", "0.0", "00", "00.0", "00.00", "０.０", "０，０")
+    shots = fake_decaid.shots = {str(i): espresso(i, batch=None, stamp=stamp) for i in range(len(settings))}
+    for shot, setting in zip(shots.values(), settings):
         shot["workflow"]["context"]["grinderSetting"] = setting
     shots["6"]["workflow"]["context"]["grinderId"] = "other"
     shots["7"]["workflow"]["context"]["coffeeName"] = "Bourbon"
     perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
-    assert _json(base + "/api/v1/history?q=bourbon")[2]["total"] == 8
-    assert _json(base + "/api/v1/history?quality=tasting")[2]["total"] == 8
+    assert _json(base + "/api/v1/history?q=bourbon")[2]["total"] == len(settings)
+    assert _json(base + "/api/v1/history?quality=tasting")[2]["total"] == len(settings)
     current = review_url(base, "1")
     view = _json(current)[2]
     assert view["bean"]["grind_setting"] == view["advice"]["current"]["grind"] == "3.5"

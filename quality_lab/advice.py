@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from collections import defaultdict
 from math import comb
 from statistics import median
@@ -34,7 +35,10 @@ def _dial(value: str) -> str:
 
 def imported_setting(value) -> str | None:
     setting = _text(value)
-    return setting if setting and _dial(setting) != "0" else None
+    numeric = unicodedata.normalize("NFKC", setting)
+    if not setting or re.fullmatch(r"[+-]?(?:0+(?:[.,]0*)?|[.,]0+)", numeric):
+        return None
+    return setting
 
 
 def with_linked_batch(review: dict, batch: str | None, grinder: str | None, setting: str | None) -> dict:
