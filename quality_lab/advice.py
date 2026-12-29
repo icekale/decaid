@@ -33,6 +33,12 @@ def _dial(value: str) -> str:
     return value
 
 
+def dial_details(row: sqlite3.Row) -> dict:
+    dial = row["dial"]
+    inferred = bool(dial and not row["setting"] and not json.loads(row["review_json"] or "{}").get("grind_setting"))
+    return {"setting": _dial(dial.strip()) if dial else None, "inferred_grind": inferred}
+
+
 def imported_setting(value) -> str | None:
     setting = _text(value)
     numeric = unicodedata.normalize("NFKC", setting)

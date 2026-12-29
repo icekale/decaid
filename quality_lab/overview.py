@@ -10,8 +10,8 @@ from .features import EXTRACTOR_VERSION
 from .profiles import display_name
 from .time_utils import local_datetime
 
-MEASUREMENTS = """
-SELECT s.source_shot_id, s.current_revision_id, s.version, s.state, s.shot_timestamp,
+_MEASUREMENT_QUERY = """
+       s.source_shot_id, s.current_revision_id, s.version, s.state, s.shot_timestamp,
        s.profile_title, s.recipe, s.eligible, s.lot, s.bean_name, s.coffee, s.roaster, s.mill, s.dial,
        s.actual_dose_weight, s.actual_yield, s.duration_seconds, s.rating, s.golden, s.linked_batch, s.setting,
        json_extract(c.summary, '$.resistance') AS resistance,
@@ -19,8 +19,6 @@ SELECT s.source_shot_id, s.current_revision_id, s.version, s.state, s.shot_times
        json_extract(f.features_json, '$.series.pressure.mean') AS pressure,
        json_extract(f.features_json, '$.series.flow.mean') AS flow,
        json_extract(f.features_json, '$.series.group_temperature.mean') AS temperature,
-       CASE WHEN json_extract(f.features_json, '$.targets.target_dose_weight.valid') THEN
-           json_extract(f.features_json, '$.targets.target_dose_weight.value') END AS target_dose,
        CASE WHEN json_extract(f.features_json, '$.targets.target_yield.valid') THEN
            json_extract(f.features_json, '$.targets.target_yield.value') END AS target_yield
 FROM lab_shots s JOIN source_shot_revisions r ON r.id=s.current_revision_id
@@ -29,6 +27,10 @@ LEFT JOIN shot_features f ON f.source_instance=s.source_instance AND f.source_sh
     AND f.feature_input_hash=r.feature_input_hash AND f.extractor_version=? AND json_valid(f.features_json)
 WHERE s.source_instance=? AND s.soft_deleted_at IS NULL
 """
+MEASUREMENTS = """SELECT CASE WHEN json_extract(f.features_json, '$.targets.target_dose_weight.valid') THEN
+                  json_extract(f.features_json, '$.targets.target_dose_weight.value') END AS target_dose,
+""" + _MEASUREMENT_QUERY
+REPORT_MEASUREMENTS = "SELECT s.shot_timestamp_utc, c.summary, ? AS target_dose," + _MEASUREMENT_QUERY
 
 
 def measurement(row: sqlite3.Row) -> dict:

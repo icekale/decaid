@@ -5,6 +5,7 @@ const tooltip = find('#tooltip');
 const series = [
   ['pressure', '压力', 'bar', '#008568'],
   ['flow', '流量', 'mL/s', '#3976d4'],
+  ['resistance', '粉饼阻力', 'bar·s/mL', '#784dae'],
   ['weight', '重量', 'g', '#c47927'],
   ['weight_flow', '重量流速', 'g/s', '#9d55b1'],
   ['group_temperature', '冲煮头', '°C', '#d95250'],
@@ -50,13 +51,18 @@ export function focusInterval(event) {
   find('#plot').scrollIntoView({ block: 'center' });
 }
 
+function withResistance(curve) {
+  return curve.map(p => p.phase === 'pouring' && p.pressure > 2 && p.pressure <= 16 && p.flow > 0.5 && p.flow <= 15
+    ? { ...p, resistance: p.pressure / p.flow } : p);
+}
+
 export function showCurve(view, other, band = []) {
-  points = view.curve;
+  points = withResistance(view.curve);
   markers = other ? [] : view.diagnostics.events;
   envelope = band;
   const skipped = view.curve_skipped;
   gapLimit = Math.max(0.8, 3 * view.features.sample_interval_stats.median);
-  reference = other?.curve || [];
+  reference = withResistance(other?.curve || []);
   referenceGap = other && Math.max(0.8, 3 * other.features.sample_interval_stats.median);
   duration = Math.max(points.at(-1)?.time || 0, reference.at(-1)?.time || 0);
   sampleTimes = [...new Set([...points, ...reference].map(p => p.time))].sort((a, b) => a - b);

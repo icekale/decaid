@@ -159,6 +159,14 @@ def index_revision(db: sqlite3.Connection, revision: int, shot: dict, features: 
     db.execute("INSERT OR REPLACE INTO curve_index VALUES (?, ?, ?, ?)", (revision, VERSION, recipe, canonical_json(summary)))
 
 
+def summary(row: sqlite3.Row) -> dict:
+    current = dict(json.loads(row["summary"]), pressure_mae=row["pressure_mae"], flow_mae=row["flow_mae"],
+                   actual_yield=row["actual_yield"], yield_delta=None)
+    if current["target_yield"] and row["actual_yield"]:
+        current["yield_delta"] = row["actual_yield"] - current["target_yield"]
+    return current
+
+
 def _report(current: dict, history: deque) -> dict:
     events = current["events"].copy()
     families = {"scale" if event["kind"].startswith("scale") else "hydraulics" for event in events}
@@ -216,10 +224,7 @@ def analyze(db: sqlite3.Connection, source: str, revision: int | None = None) ->
         for _, simultaneous in groupby(group, key=lambda entry: entry[0]):
             batch = []
             for stamp, row in simultaneous:
-                current = dict(json.loads(row["summary"]), pressure_mae=row["pressure_mae"], flow_mae=row["flow_mae"],
-                               actual_yield=row["actual_yield"], yield_delta=None)
-                if current["target_yield"] and row["actual_yield"]:
-                    current["yield_delta"] = row["actual_yield"] - current["target_yield"]
+                current = summary(row)
                 batch.append(current)
                 if revision is not None and row["current_revision_id"] != revision:
                     continue

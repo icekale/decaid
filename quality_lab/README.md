@@ -1,4 +1,4 @@
-# Decaid Quality Lab (Phase 7.3)
+# Decaid Quality Lab (Phase 8.3)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -23,6 +23,42 @@ filters cleared, it also shows how many shots have a confirmed review.
 **将参数填入草稿** copies its setup fields into the current draft for review before saving. Clearing a review records a
 new empty version. The default export includes each active shot's latest local review, including
 excluded and pending rows. Choose the desired review state before using an export for analysis.
+
+## Shot reports, similar shots and drift
+
+Open **总览 → 最新报告** or **萃取历史 → 萃取报告**. Each review derives its report from
+the current source, telemetry and saved reviews, including existing history and newly synced shots.
+The first tab compares each measurement with up to 100 strictly earlier eligible extractions
+with matching profile title, steps and targets. Timestamps require an offset. Each metric shows
+its own sample count. Select a phase or diagnostic interval to inspect the underlying curve.
+The tasting score comes from a local review. A missing score and a score of zero are distinct.
+
+**相似萃取** searches all dates on this source, including later shots. Choose one scope with
+`scope=recipe|batch|grinder|all|golden|high`. The default is the exact recipe. High ratings start
+at 8/10. Search screens up to 24 neighbors using fixed scales for duration, pressure and flow
+means and deviations, average group temperature, pouring duration and temperature deviation.
+The golden curve comparator ranks up to five matches, requiring 60% time overlap and 80%
+paired coverage on each required channel. Similar-shot ranking adds the fraction of overlap
+with conflicting recorded phases to the distance. Phase agreement uses ticks with both phases
+known. Matches and trends share normalized dial values. The label **豆批次默认刻度** identifies
+an inferred batch default (`inferred_grind`). Click a result to overlay it. The app rechecks both shots' source, revision, saved review
+version and eligibility before drawing the comparison. **粉饼阻力** displays
+pressure divided by flow while pouring at 2 < pressure ≤ 16 bar and 0.5 < flow ≤ 15 mL/s.
+
+**趋势与漂移** shows up to 30 shots ending at the selected extraction. **总览 → 查看配方趋势**
+opens the latest shot per recipe in the selected date range. The trend can include earlier dates.
+The trend stops before any earlier shots tied at the same UTC instant. Those shots still count
+toward the report's historical medians. The view flags mixed settings before limiting drift to
+the consecutive run with matching batch, grinder, normalized setting and dose provenance and value.
+Incomplete settings, a dial inferred from a bean batch or an annotation matching the recipe's
+target dose allow recipe observations only. Confirm the dial or measured dose in the review.
+Each metric requires eight observations to show change and twelve to flag drift. For a flag,
+each of the last three shots must have a measurement. Each rolling median of five valid values
+ending at these shots must differ from the first five valid values' median in the same direction
+by more than twice the larger of the practical floor and 1.4826 times the initial median absolute
+deviation. The mean flow floor is 0.3 mL/s. Missing values retain their place in the chart and
+in the per-shot spacing for the Theil–Sen slope, which must agree in direction. Confirm possible causes
+on the machine. See the [Phase 8 design](../doc/plans/archive/quality-lab-phase-8/design.md).
 
 ## Overview, batch organization and experiments
 
@@ -331,7 +367,8 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET, POST | `/api/v1/experiments` | List trials and candidates or start, skip, pair, give feedback or cancel |
 | POST | `/api/v1/beans` | Save a batch and select or deactivate the current batch |
 | GET | `/api/v1/source-shots/{id}/golden` | Reference, similarity, channel and phase errors, duration differences, band and nearest shots |
-| GET | `/api/v1/source-shots/{id}/review` | Context, curve, features, rules, reviews, comparison metrics, baseline, estimate and adjustment advice |
+| GET | `/api/v1/source-shots/{id}/similar` | Optional `scope`, ranked matches with coverage, overlap and review identities |
+| GET | `/api/v1/source-shots/{id}/review` | Context, curve, features, rules, reviews, comparison metrics, baseline, report with trend evidence, estimate and adjustment advice |
 | POST | `/api/v1/source-shots/{id}/review` | Append a local review or clear the current review |
 | POST | `/api/v1/sync` | Start one sync and wait for its summary |
 | GET | `/api/v1/source-shots?limit=50&offset=0` | `total` and `items`, newest first. Limit ranges from 1 to 200. |

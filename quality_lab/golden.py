@@ -42,7 +42,7 @@ def _similarity(errors: dict, penalty: float = 0) -> float:
     return round(100 / (1 + distance), 1)
 
 
-def compare(current: list, reference: list) -> dict | None:
+def compare(current: list, reference: list, *, phase_aware: bool = False) -> dict | None:
     overlap = min(len(current), len(reference))
     longest = max(len(current), len(reference))
     if not overlap or overlap < 0.6 * longest:
@@ -50,10 +50,13 @@ def compare(current: list, reference: list) -> dict | None:
     differences = defaultdict(list)
     phases = defaultdict(lambda: defaultdict(list))
     counts = defaultdict(int)
+    mismatched = 0
     for a, b in zip(current, reference):
         phase = a["phase"] if a["phase"] == b["phase"] else None
         if phase:
             counts[phase] += 1
+        elif a["phase"] and b["phase"]:
+            mismatched += 1
         for key in SCALES:
             if key in a and key in b:
                 error = abs(a[key] - b[key])
@@ -65,7 +68,14 @@ def compare(current: list, reference: list) -> dict | None:
     metrics = {k: round(mean(v), 3) for k, v in differences.items() if len(v) >= 0.8 * overlap}
     errors = {phase: {k: round(mean(v), 3) for k, v in data.items() if len(v) >= max(5, 0.8 * counts[phase])}
               for phase, data in phases.items()}
-    return {"similarity": _similarity(metrics, 1 - overlap / longest), "seconds": (overlap - 1) / 10,
+    paired = sum(counts.values()) + mismatched
+    penalty = 1 - overlap / longest
+    if phase_aware:
+        penalty += mismatched / overlap
+    return {"similarity": _similarity(metrics, penalty), "seconds": (overlap - 1) / 10,
+            "phase_agreement": round(1 - mismatched / paired, 4) if paired else None,
+            "coverage": round(min(len(differences[k]) for k in REQUIRED) / overlap, 4),
+            "overlap": round(overlap / longest, 4),
             "metrics": metrics, "phases": errors,
             "channels": {k: round(100 / (1 + v / SCALES[k]), 1) for k, v in metrics.items()},
             "phase_similarity": {phase: _similarity(data) for phase, data in errors.items() if data.keys() >= set(REQUIRED)}}
