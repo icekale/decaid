@@ -110,6 +110,19 @@
 .compareTrial td:first-child, .compareTrial th:first-child { text-align: left; }
 .compareTrial .adjusted { background: var(--light); color: var(--green); font-weight: 650; }
 #shotReport { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; }
+#aiDialog fieldset { padding: 0; border: 0; min-width: 0; }
+#aiProvider, #chatPrivacy { overflow-wrap: anywhere; }
+#aiUsage { margin-bottom: 0; }
+#aiFeedback:empty { display: none; }
+#aiFeedback { color: var(--green); }
+#aiFeedback.caution { color: #984516; }
+#aiReport { border-top: 3px solid var(--green); }
+#aiReportStatus, #cloudOption { display: block; margin-top: 8px; font-size: 13px; line-height: 1.55; }
+#aiSections section { padding-top: 14px; line-height: 1.7; }
+#aiSections strong { color: var(--green); }
+.aiEvidence { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.aiEvidence button, #conversation .aiEvidence button { font-size: 12px; white-space: normal; text-align: left; padding: 4px 8px; color: var(--green); background: var(--light); border-color: transparent; }
+.aiEvidence button:hover { border-color: var(--green); }
 #reportActions, #reportBody .bar { flex-wrap: wrap; }
 #reportActions button { padding: 9px 12px; font-size: 13px; }
 #reportBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; line-height: 1.6; }

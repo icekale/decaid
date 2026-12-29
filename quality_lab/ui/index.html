@@ -27,6 +27,7 @@
       <button data-page="organize">批量整理</button>
       <button data-page="trials">调参实验</button>
       <button id="goBeans">豆档案</button>
+      <button id="aiSettings" aria-haspopup="dialog">AI 设置</button>
     </nav>
     <span class="source" id="source"></span>
     <span id="lastSync"></span>
@@ -158,6 +159,11 @@
         <button data-mode="assistant" aria-pressed="false">萃取助手</button>
       </div>
       <section id="shotReport" hidden aria-label="萃取报告">
+        <section class="card" id="aiReport" hidden aria-label="AI 解读">
+          <div class="bar"><h2>AI 解读</h2><button class="primary" id="generateReport">生成解读</button></div>
+          <small id="aiReportStatus" role="status"></small>
+          <div id="aiSections"></div>
+        </section>
         <div class="options" role="group" aria-label="报告内容">
           <button data-report="summary">本杯表现</button><button data-report="similar">相似萃取</button><button data-report="trend">趋势与漂移</button>
         </div>
@@ -172,6 +178,8 @@
           <h2>本杯解读</h2>
           <button class="link" id="resetChat" hidden>清空对话</button>
         </div>
+        <label id="cloudOption" hidden><input type="checkbox" id="cloudChat"> 使用云端 AI 追问</label>
+        <small id="chatPrivacy">问题只在当前浏览器处理。换杯或刷新后清空对话。</small>
         <div id="conversation" role="log" aria-label="本杯问答"></div>
         <div id="prompts" aria-label="推荐问题"></div>
         <form id="ask">
@@ -179,7 +187,6 @@
           <button class="primary">提问<svg><use href="#arrow"/></svg></button>
         </form>
         <p id="chatDraft" hidden>回答基于已保存的记录，保存草稿后会更新。</p>
-        <small>问题只在当前浏览器处理。换杯或刷新后清空对话。</small>
       </section>
       <section id="advice" hidden aria-label="调参建议">
         <section class="card">
@@ -343,6 +350,25 @@
       </form>
     </section>
   </main>
+  <dialog class="labDialog" id="aiDialog" aria-labelledby="aiTitle">
+    <div class="bar"><h2 id="aiTitle">AI 设置</h2><button data-close>关闭</button></div>
+    <p id="aiProvider"></p>
+    <form id="aiForm">
+      <fieldset disabled>
+        <label><input type="checkbox" id="aiEnabled"> 为当前来源启用云端 AI</label>
+        <div class="formGrid">
+          <label>模型 ID<input id="aiModel" maxlength="128" autocomplete="off" placeholder="填写服务商提供的名称"></label>
+          <label>每日调用上限<input id="aiLimit" type="number" min="1" max="1000" required></label>
+        </div>
+        <label><input type="checkbox" id="aiAuto"> 同步新萃取后自动生成解读</label>
+        <p>生成解读会发送本杯和同会话上一杯的指标、评分及历史统计摘要。原始曲线、名称和备注留在本机。自动分析仅处理开启后新萃取的有效记录。</p>
+        <p>云端追问会发送你的问题和最近 4 轮云端对话，按需查询历史摘要及已保存的满意度、复刻意愿和偏好。连接测试只发送模拟问题。</p>
+        <div class="bar"><button id="testAI" type="button">测试连接</button><button class="primary">保存设置</button></div>
+      </fieldset>
+    </form>
+    <p id="aiUsage"></p>
+    <p role="status" id="aiFeedback"></p>
+  </dialog>
   <dialog class="labDialog" id="records" aria-labelledby="recordsTitle">
     <div class="bar"><h2 id="recordsTitle"></h2><button data-close>关闭</button></div>
     <input type="search" id="findRecord" aria-label="筛选记录" placeholder="搜索配方、日期或豆批次">

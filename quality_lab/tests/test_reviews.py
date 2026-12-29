@@ -152,6 +152,9 @@ def test_browser_boundary_and_malformed_reviews(shot_api):
     assert _request(base + "/ui/app.js")[0] == 200
     assert "萃取助手".encode() in html
     assert _request(base + "/ui/assistant.js")[0] == 200
+    assert "AI 设置".encode() in html
+    assert "满意度、复刻意愿和偏好".encode() in html
+    assert _request(base + "/ui/coach.js")[0] == 200
     assert _request(base + "/ui/findings.js")[0] == 200
     assert _request(base + "/ui/plot.js")[0] == 200
     assert _request(base + "/ui/../config.py")[0] == 404
