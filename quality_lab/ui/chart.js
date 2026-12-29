@@ -27,6 +27,7 @@ let sampleTimes = [];
 let referenceGap, duration;
 let start, end, width, height, cursor, anchor, drag, gapLimit;
 const left = 38;
+const panelGap = 38;
 const right = () => width - 38;
 const x = time => left + (time - start) / (end - start) * (right() - left);
 const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
@@ -230,7 +231,8 @@ function axis(channels, secondary, top, bottom) {
   }
   ctx.textAlign = secondary ? 'right' : 'left';
   const units = [...new Set(channels.map(item => item[2]))];
-  ctx.fillText(units.join(' · '), secondary ? width - 1 : 1, top - 25, width - 56);
+  const unitY = channels === axes.lower ? top - panelGap / 2 + 4 : top - 25;
+  ctx.fillText(units.join(' · '), secondary ? width - 1 : 1, unitY, width - 56);
   ctx.save();
   ctx.beginPath();
   ctx.rect(left - 1, top - 2, right() - left + 2, bottom - top + 4);
@@ -308,8 +310,8 @@ function draw() {
   ctx.scale(scale, scale);
   ctx.font = '12px Inter, system-ui, sans-serif';
   const top = 37, bottom = height - 30;
-  const upperBottom = axes.lower.length ? bottom - 138 : bottom;
   const lowerTop = bottom - 100;
+  const upperBottom = axes.lower.length ? lowerTop - panelGap : bottom;
   drawPhases(top, bottom);
   grid(top, upperBottom);
   if (axes.lower.length) grid(lowerTop, bottom);
