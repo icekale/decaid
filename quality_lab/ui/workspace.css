@@ -69,6 +69,39 @@
 .compareTrial td, .compareTrial th { text-align: right; border-bottom: 1px solid var(--line); padding: 8px; font-size: 13px; }
 .compareTrial td:first-child, .compareTrial th:first-child { text-align: left; }
 .compareTrial .adjusted { background: var(--light); color: var(--green); font-weight: 650; }
+#shotReport { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; }
+#reportActions, #reportBody .bar { flex-wrap: wrap; }
+#reportActions button { padding: 9px 12px; font-size: 13px; }
+#reportBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; line-height: 1.6; }
+#reportBody h2:not(:first-child) { font-size: 14px; margin-top: 6px; }
+#reportBody select { width: auto; }
+#reportBody table { width: 100%; border-collapse: collapse; font-size: 13px; }
+#reportBody th, #reportBody td { text-align: right; padding: 7px 2px; border-bottom: 1px solid var(--line); }
+#reportBody tr > :first-child { text-align: left; }
+#reportBody td:nth-child(2), #reportBody strong { color: var(--green); font-weight: 650; }
+#reportBody th { font-weight: 450; color: var(--muted); }
+#reportBody .link { padding: 0; font-size: inherit; }
+.reportAlerts { display: grid; gap: 6px; }
+.reportAlerts button { white-space: normal; text-align: left; justify-content: start; line-height: 1.65;
+  background: #fff6e7; color: #804b1d; border: 0; }
+#reportBody .labList { margin: 0; }
+#reportBody .crossRecipe { color: #945416; }
+#reportBody canvas { height: 178px; cursor: auto; }
+.trendMetrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 5px 0; }
+.trendMetrics button { display: grid; gap: 3px; padding: 9px 2px; }
+.trendMetrics button[aria-pressed=true] { border-color: var(--green); color: var(--green); background: var(--light); }
+@media (min-width: 1061px) and (max-width: 1140px) {
+  #workspace { display: grid; grid-template-columns: repeat(4, 1fr); }
+}
+@media (max-width: 560px) {
+  #reportBody table { font-size: 12px; }
+  #reportBody td small { display: block; font-size: 11px; }
+  #reportActions button { flex: 1 0 auto; padding-inline: 8px; }
+  .trendMetrics button { font-size: 12px; }
+}
+@media (max-width: 410px) {
+  #reportActions { display: grid; grid-template-columns: 1fr 1fr; }
+}
 @media (max-width: 1220px) {
   .source { display: none; }
   #sections { gap: 0; margin-left: 0; }

@@ -140,6 +140,7 @@ export function createWorkspace({ request, reviewUrl, element, notify, ready, so
   }
 
   const shared = { $, element, entry, button, notify, title, details, matches, show, taste, records, identity,
+    report: (row, section) => selectShot(row.source_shot_id, loadedSource, 'report', section),
     go, submit, post, refresh, refreshLab, source, reviewUrl, request, ready,
     openTrials: () => { display('trials'); return refresh(); } };
   const pages = { overview: dashboard(shared), organize: organizer(shared), trials: experiments(shared) };

@@ -1,8 +1,9 @@
-import { showCurve } from './chart.js';
+import { focusInterval, showCurve } from './chart.js';
+import { createReport, sameShot } from './report.js';
 import { showStats, showComparison } from './stats.js';
 import { adviceCopy, date, doseLabels, fmt, percent, predictionCopy } from './findings.js';
 import { answer } from './assistant.js';
-import { createLab, showDiagnostics } from './lab.js';
+import { createLab, describe, showDiagnostics, statuses as diagnosticStatuses } from './lab.js';
 import { createWorkspace } from './workspace.js';
 
 const $ = selector => document.querySelector(selector);
@@ -221,8 +222,10 @@ function drawDetail() {
   drawReview();
 }
 
-function drawWorkspace() {
+function drawWorkspace(expected) {
   for (const button of $('#workspace').children) button.setAttribute('aria-pressed', button.dataset.mode === mode);
+  $('#shotReport').hidden = mode !== 'report';
+  if (mode === 'report') report.draw(view);
   $('#stats').hidden = mode !== 'stats';
   $('#prediction').hidden = mode !== 'predict';
   $('#advice').hidden = mode !== 'adjust';
@@ -258,7 +261,7 @@ function drawWorkspace() {
   }
   if (mode === 'compare') {
     const id = pinnedId || view.baseline.shots.at(-1)?.source_shot_id;
-    compare(id);
+    compare(id, expected);
   }
 }
 
@@ -374,10 +377,10 @@ $('#editSetup').onclick = () => {
   form.elements.coffee_batch.focus({ preventScroll: true });
 };
 
-function openComparison(id) {
+function openComparison(id, expected) {
   pinnedId = id;
   mode = 'compare';
-  drawWorkspace();
+  drawWorkspace(expected);
 }
 
 function drawPrediction() {
@@ -417,7 +420,7 @@ function drawPrediction() {
   }
 }
 
-async function compare(id) {
+async function compare(id, expected) {
   const generation = ++comparisonRequest;
   const selected = view;
   const label = $('#reference');
@@ -428,9 +431,13 @@ async function compare(id) {
   }
   label.textContent = '正在读取对比杯…';
   try {
-    const other = await request(reviewUrl(id));
+    const [other, current] = await Promise.all([
+      request(reviewUrl(id)), expected ? request(reviewUrl(selected.source_shot_id)) : selected,
+    ]);
     if (generation !== comparisonRequest || view !== selected || mode !== 'compare') return;
     if (other.source_instance !== view.source_instance) throw new Error('来源已变更，请刷新。');
+    if (expected && (!sameShot(selected, current) || !current.bean.eligible)) throw new Error('本杯已变化，请刷新报告。');
+    if (expected && (!sameShot(expected, other, selected.source_instance) || !other.bean.eligible)) throw new Error('对比杯已变化，请刷新报告。');
     const selection = view.baseline.accepted_only ? '同配方最近纳入的一杯' : '同配方上一次有效萃取';
     label.textContent = [date(other.shot_timestamp), other.shot.workflow?.context?.coffeeName,
       other.profile_display, !pinnedId && selection].filter(Boolean).join(' · ');
@@ -667,6 +674,9 @@ function updateTools() {
   for (const button of document.querySelectorAll('.labTools button, #taste')) button.disabled = dirty;
   $('#markGolden').disabled = dirty || !view.bean.eligible;
   $('#startTrial').disabled = dirty || !view.bean.eligible || !view.shot_timestamp_utc;
+  $('#reportTrial').disabled = $('#startTrial').disabled;
+  $('#reportTaste').disabled = $('#taste').disabled;
+  $('#reportTaste').hidden = $('#taste').hidden;
   const excluded = $('#decision [data-value=excluded][aria-pressed=true]') || $('#qa [aria-pressed=true]');
   form.elements.golden.disabled = !!excluded || (!view.bean.eligible && !view.review);
   if (excluded) form.elements.golden.checked = false;
@@ -804,8 +814,9 @@ async function save(review, advance) {
     } catch (error) {
       old.prediction = { status: 'refresh', neighbors: [] };
       old.advice = { status: 'refresh' };
+      old.report = { status: 'refresh' };
       clearChat();
-      if (mode === 'predict' || mode === 'adjust' || mode === 'assistant') drawWorkspace();
+      if (['predict', 'adjust', 'assistant', 'report'].includes(mode)) drawWorkspace();
       notify('标注已保存，列表刷新失败。' + error.message);
     }
   } catch (error) {
@@ -939,12 +950,13 @@ async function refreshLab(id) {
   if (await refreshHistory(id)) await Promise.all([updateInbox(), hub.refresh()]);
 }
 
-async function selectShot(id, source, nextMode = 'detail') {
+async function selectShot(id, source, nextMode = 'detail', section) {
   if (busy || dirty) return;
   if (page?.source_instance !== source) return notify('来源已变更，请刷新。');
   clearTimeout(searchTimer);
   const previous = mode;
   mode = nextMode;
+  if (section) report.select(section);
   resetFilters('');
   if (!await navigate(0, '', id)) {
     mode = previous;
@@ -960,6 +972,15 @@ const ready = () => !busy && !dirty && filterParams() === query;
 const lab = createLab({ request, reviewUrl, writeReview, selectShot, refresh: refreshLab, ready, notify, palate: tags.palate });
 const hub = createWorkspace({ request, reviewUrl, element, notify, ready, source: () => page?.source_instance,
   selectShot, openQuick: lab.openQuick, refreshLab });
+const report = createReport({ $, element, request, openComparison, reviewUrl, describe, statuses: diagnosticStatuses, evidence(event) {
+  $('[data-mode=detail]').click();
+  focusInterval(event);
+} });
+$('#reportTrial').onclick = () => $('#startTrial').click();
+$('#reportTaste').onclick = () => $('#taste').click();
+for (const button of document.querySelectorAll('#reportActions [data-open]')) {
+  button.onclick = () => $('[data-mode=' + button.dataset.open + ']').click();
+}
 $('#startTrial').onclick = () => hub.start(view);
 $('#taste').onclick = () => lab.openQuick(view.source_shot_id, view.source_instance);
 $('#openGolden').onclick = () => $('[data-mode=golden]').click();

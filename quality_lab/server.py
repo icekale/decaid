@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, batches, beans, diagnostics, experiments, golden, overview, reviews
+from . import __version__, batches, beans, diagnostics, experiments, golden, overview, reviews, similar
 from .canonical import strict_json_loads
 
 from .client import DecaidClient, DecaidClientError
@@ -42,6 +42,7 @@ ASSETS = {
     "/": ("index.html", "text/html"),
     "/ui/style.css": ("style.css", "text/css"),
     "/ui/app.js": ("app.js", "text/javascript"),
+    "/ui/report.js": ("report.js", "text/javascript"),
     "/ui/lab.js": ("lab.js", "text/javascript"),
     "/ui/overview.js": ("overview.js", "text/javascript"),
     "/ui/workspace.js": ("workspace.js", "text/javascript"),
@@ -263,11 +264,17 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             and parts[4]
         ):
             shot_id = urllib.parse.unquote(parts[4])
-            if len(parts) == 6 and parts[5] == "golden":
+            if len(parts) == 6 and parts[5] in ("golden", "similar"):
                 with closing(connect(self.config.db_path, self.config.timezone)) as db, db:
                     db.execute("BEGIN")
                     try:
-                        result = golden.match(db, self.source_id, shot_id)
+                        if parts[5] == "similar":
+                            scopes = query.get("scope", ["recipe"])
+                            if len(scopes) != 1 or scopes[0] not in similar.SCOPES:
+                                raise ApiError(400, "invalid_parameter", "invalid similarity scope")
+                            result = similar.search(db, self.source_id, shot_id, scopes[0], self.server.grids)
+                        else:
+                            result = golden.match(db, self.source_id, shot_id)
                     except KeyError:
                         raise self._shot_not_found(shot_id) from None
                 self._send_json(200, result)
@@ -619,6 +626,7 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, config: Config, server_address: tuple[str, int] | None = None):
         self.config = config
+        self.grids = similar.GridCache()
         source = (
             _restore_source_id(config)
             if not config.base_url and config.discovery_subnets

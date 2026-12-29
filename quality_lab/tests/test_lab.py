@@ -230,6 +230,9 @@ def test_grinder_defaults_search_and_batch_trends(api, db, fake_decaid):
     current = review_url(base, "1")
     view = _json(current)[2]
     assert view["bean"]["grind_setting"] == view["advice"]["current"]["grind"] == "3.5"
+    trend = view["report"]["trend"]
+    assert trend["scope"] == "recipe" and trend["points"][-1]["inferred_grind"]
+    assert trend["points"][-1]["setting"] == "3.5"
     assert {item["grind_setting"] for item in _json(url)[2]["batches"][0]["items"] if item["grinder"] == "K6"} == {"3.5"}
     other = _json(review_url(base, "6"))[2]
     assert other["bean"]["grinder"] == "other" and not other["bean"]["grind_setting"]
@@ -241,7 +244,10 @@ def test_grinder_defaults_search_and_batch_trends(api, db, fake_decaid):
     assert batch["ages"][0]["common_setting"] == "3.5"
     assert batch["profiles"][0]["duration_seconds"] == 20
     assert _post(current, _edit(view, {"state": "accepted", "grind_setting": "0"}))[0] == 200
-    assert _json(current)[2]["bean"]["grind_setting"] == "0"
+    saved = _json(current)[2]
+    assert saved["bean"]["grind_setting"] == "0"
+    point = saved["report"]["trend"]["points"][-1]
+    assert point["setting"] == "0" and not point["inferred_grind"]
 
 
 def test_reference_eligibility_changes_follow_review_and_source(api, db, fake_decaid):

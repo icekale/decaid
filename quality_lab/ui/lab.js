@@ -9,12 +9,12 @@ const metrics = {
   temperature_sd: ['冲煮头温度波动', ' °C'], pressure_mae: ['压力偏差', ' bar'], flow_mae: ['流量偏差', ' mL/s'],
   temperature_mae: ['温度偏差', ' °C'], pressurization: ['建压至 2 bar 耗时', ' s'],
 };
-const statuses = { attention: '需关注', hint: '单项提示', typical: '未见明显偏离', collecting: '积累基线中', skipped: '暂不分析' };
+export const statuses = { attention: '需关注', hint: '单项提示', typical: '未见明显偏离', collecting: '积累基线中', skipped: '暂不分析' };
 const reasons = { missing_batch: '请先为本杯指定豆批次并保存。', skipped: '请选择数据完整、可纳入分析的意式萃取。',
   insufficient: '采样间断或共同时间过短，无法可靠对齐。', empty: '同一批豆、同一配方还没有黄金萃取。',
   reference: '这是本组唯一可用的黄金萃取。' };
 
-function describe(event) {
+export function describe(event) {
   const { kind, value, pressure, rise } = event;
   if (kind === 'scale_negative') return '秤读数为 ' + value + ' g，检查归零和容器。';
   if (kind === 'yield_delta') return '标注液重 ' + fmt(event.actual, ' g') + '，目标 ' + fmt(event.target, ' g')

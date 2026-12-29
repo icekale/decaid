@@ -1,3 +1,3 @@
 """Telemetry-first Quality Lab service for Decaid shot data."""
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"

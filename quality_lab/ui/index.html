@@ -56,9 +56,9 @@
           <div class="bar"><small id="coverage"></small><button class="link" id="point"></button></div>
         </section>
         <section class="card" id="bag"><div class="bar"><h2>当前咖啡豆</h2><button class="link" id="editBag">管理档案</button></div><div></div></section>
-        <section class="card"><div class="bar"><h2>最近萃取</h2><button class="link" id="showAll">查看记录</button></div><div class="labList" id="recent"></div></section>
+        <section class="card"><div class="bar"><h2>最近萃取</h2><div class="pair"><button class="link" id="latestReport">最新报告</button><button class="link" id="showAll">查看记录</button></div></div><div class="labList" id="recent"></div></section>
         <section class="card"><div class="bar"><h2>优先品饮</h2><button class="link" id="allTastes">待品饮</button></div><div class="labList" id="shortlist"></div></section>
-        <section class="card"><h2>配方使用</h2><div class="distribution" id="recipes"></div></section>
+        <section class="card"><div class="bar"><h2>配方使用</h2><button class="link" id="recipeTrends">查看配方趋势</button></div><div class="distribution" id="recipes"></div></section>
         <section class="card"><h2>异常类型</h2><div class="distribution" id="events"></div></section>
         <section class="card wide"><h2>同批次萃取稳定性</h2><p class="small">按配方和磨豆机分组，满 5 杯显示时长中位绝对偏差。</p><div class="labList" id="consistency"></div></section>
       </div>
@@ -128,6 +128,7 @@
       <p id="context"></p>
       <div id="workspace" class="options" role="group" aria-label="分析视图">
         <button data-mode="detail" aria-pressed="true">萃取详情</button>
+        <button data-mode="report" aria-pressed="false">萃取报告</button>
         <button data-mode="compare" aria-pressed="false">双杯对比</button>
         <button data-mode="golden" aria-pressed="false">黄金萃取</button>
         <button data-mode="stats" aria-pressed="false">统计与基线</button>
@@ -135,6 +136,16 @@
         <button data-mode="adjust" aria-pressed="false">调参建议</button>
         <button data-mode="assistant" aria-pressed="false">萃取助手</button>
       </div>
+      <section id="shotReport" hidden aria-label="萃取报告">
+        <div class="options" role="group" aria-label="报告内容">
+          <button data-report="summary">本杯表现</button><button data-report="similar">相似萃取</button><button data-report="trend">趋势与漂移</button>
+        </div>
+        <section class="card" id="reportBody"></section>
+        <div class="pair" id="reportActions">
+          <button id="reportTrial" class="primary">开始调参实验</button><button id="reportTaste">记录口感</button>
+          <button data-open="adjust">调参建议</button><button data-open="detail">查看曲线</button>
+        </div>
+      </section>
       <section id="assistant" class="card" hidden aria-label="萃取助手">
         <div class="bar">
           <h2>本杯解读</h2>

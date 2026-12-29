@@ -23,7 +23,7 @@ function recipeName(row) {
   return [row.profile, fmt(row.target_dose, ' g') + ' → ' + fmt(row.target_yield, ' g')].join(' · ');
 }
 
-function plot(canvas, points, index, columns) {
+export function plot(canvas, points, index, columns, perShot = false) {
   const { clientWidth: width, clientHeight: height } = canvas;
   if (!width) return;
   const ctx = canvas.getContext('2d');
@@ -74,7 +74,7 @@ function plot(canvas, points, index, columns) {
       ctx.fill();
     } else {
       const previous = points[i - 1];
-      if (previous?.value != null && Date.parse(day) - Date.parse(previous.day) === 86400000) {
+      if (previous?.value != null && (perShot || Date.parse(day) - Date.parse(previous.day) === 86400000)) {
         ctx.beginPath();
         ctx.moveTo(x(i - 1), y(previous.value));
         ctx.lineTo(x(i), y(value));
@@ -87,7 +87,7 @@ function plot(canvas, points, index, columns) {
   });
 }
 
-export function dashboard({ $, element, button, entry, records, show, taste, title, details, go }) {
+export function dashboard({ $, element, button, entry, records, show, taste, title, details, go, report: openReport }) {
   let days = 0;
   let data;
   let selected = [];
@@ -223,6 +223,15 @@ export function dashboard({ $, element, button, entry, records, show, taste, tit
     trend();
     beans();
     $('#showAll').onclick = () => records('萃取记录', rows);
+    const dated = selected.filter(row => row.day);
+    $('#latestReport').disabled = !dated.length;
+    $('#latestReport').onclick = () => openReport(dated[0], 'summary');
+    const recipes = groupBy(dated, row => [row.recipe]);
+    const counts = new Map(recipes.map(([key, items]) => [key, items.length]));
+    $('#recipeTrends').disabled = !recipes.length;
+    $('#recipeTrends').onclick = () => records('按配方查看趋势 · 选择区间内最近一杯',
+      recipes.map(([, items]) => items[0]), row => openReport(row, 'trend'),
+      row => recipeName(row) + ' · 所选时段 ' + counts.get(row.recipe) + ' 杯');
     $('#recent').replaceChildren(...selected.slice(0, 3).map(recent));
     if (!selected.length) $('#recent').textContent = '此范围内暂无有效样本';
     const reasons = new Map(queue.map(({ row, reasons }) => [row, reasons.join(' · ')]));

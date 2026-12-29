@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
-from . import advice, batches, beans, diagnostics, experiments, golden, insights, prediction, reviews
+from . import advice, batches, beans, diagnostics, experiments, golden, insights, prediction, reports, reviews
 from .canonical import canonical_json
 from .features import (
     EXTRACTOR_VERSION,
@@ -609,6 +609,8 @@ def review_detail(connection: sqlite3.Connection, source: str, shot_id: str,
         "bean": bean,
         "golden_match": reference,
         "diagnostics": diagnostics.analyze(connection, source, shot_row["current_revision_id"]),
+        "report": reports.analyze(connection, source, shot_row["current_revision_id"],
+                                  features["targets"]["target_dose_weight"]["value"]),
         "advice": advice.suggest(connection, shot, setup, features["actual_yield"], estimate["status"], samples),
         "history": reviews.events(connection, source, shot_id),
         "features": features,
