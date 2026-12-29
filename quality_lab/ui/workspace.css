@@ -3,28 +3,47 @@
 #sections button[aria-current] { background: var(--light); color: var(--green); font-weight: 650; }
 #lastSync { white-space: nowrap; }
 #hub { max-width: 1256px; margin: auto; padding: 26px 28px 60px; overflow-wrap: anywhere; }
-.hubTitle, .rangeLine { margin-bottom: 18px; }
+.hubTitle { margin-bottom: 20px; gap: 14px; }
+.hubTitle > div:first-child { flex: 1; }
+#calendar { display: block; margin-top: 4px; line-height: 1.5; }
+#periods { gap: 2px; background: #e5ece9; border-radius: 10px; padding: 3px; }
+#periods button { padding: 6px 14px; border: 0; color: #445e55; background: none; border-radius: 8px; }
+#periods button:hover { color: var(--green); background: #ffffff80; }
+#periods button[aria-pressed=true] { background: white; color: var(--green); font-weight: 650; box-shadow: 0 1px 5px #20362c1c; }
 #hubStatus:empty { display: none; }
 #hubStatus { padding: 12px 14px; background: #fff5de; border-radius: 8px; margin-bottom: 16px; }
 #totals, .dashgrid, .stack, .split, .formGrid { display: grid; gap: 16px; }
 #totals { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-bottom: 16px; }
-#totals button { display: grid; gap: 4px; text-align: left; justify-content: start; padding: 15px 18px;
-  border-radius: 13px; border-color: var(--line); }
+#totals button { display: grid; grid-template-columns: 1fr auto; gap: 4px; text-align: left; padding: 15px 18px; container-type: inline-size;
+  border-radius: 13px; border-color: var(--line); box-shadow: 0 2px 5px #1c332d05; }
 #totals button:disabled { opacity: 1; }
-#totals small { font-size: 13px; }
+#totals button:hover:not(:disabled) { border-color: #82b4a4; }
+#totals small { font-size: 13px; grid-column: 1 / -1; }
 #totals strong { font-size: 30px; letter-spacing: -1px; }
-#totals button:first-child { background: var(--green); color: white; }
+#totals span { color: var(--muted); font-size: 12px; font-weight: 500; }
+#totals button:first-child { background: #0c614e; color: white; border-color: #0c614e; }
+#totals button:first-child:hover:not(:disabled) { background: #094b3c; }
 #totals button:first-child small { color: #daf3e9; }
-#totals button:nth-child(3) strong { color: #a45024; }
+#totals button:nth-child(3):enabled strong { color: #a45024; }
+#totals button:nth-child(4) strong { color: var(--green); }
+@container (max-width: 114px) {
+  #totals span { display: none; }
+}
 .dashgrid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .dashgrid > * { grid-column: span 3; }
 .dashgrid .timeline { grid-column: span 4; }
 #series { width: auto; max-width: 62%; }
 #trendRecipe { margin-top: 10px; }
-#daily { height: 196px; }
-.timeline .bar:last-child { flex-wrap: wrap; margin-top: 6px; }
-#point { margin-left: auto; }
-#bag { grid-column: span 2; background: linear-gradient(155deg, #fcfffc, #eaf2ea); }
+#daily { height: 218px; margin: 8px 0 12px; }
+.timeline .bar:last-child { flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
+#coverage { flex: 1 1 170px; line-height: 1.6; }
+#point { margin-left: auto; background: var(--light); padding: 7px 9px; gap: 10px; }
+#point span { font-weight: 450; font-size: 12px; }
+#point strong { font-size: 14px; }
+#point:hover:not(:disabled) { background: #d6ede3; }
+#point:disabled { background: #f1f4f3; color: var(--muted); opacity: 1; }
+#point:disabled svg { visibility: hidden; }
+#bag { grid-column: span 2; background: #f9fcfa; }
 #bag strong { display: block; font-size: 21px; margin: 26px 0 12px; }
 #bag p { color: #546862; line-height: 1.65; margin: 6px 0; }
 #bag > div:last-child button { margin: 14px 8px 0 0; }
@@ -113,6 +132,7 @@
   #sections button { flex: 1; }
   .dashgrid .timeline, #bag { grid-column: span 3; }
   #totals { gap: 9px; }
+  #totals button { padding: 14px 11px; }
   #hub { padding: 20px 16px 40px; }
 }
 @media (max-width: 790px) {
@@ -122,18 +142,33 @@
   .split > .card { order: 0; }
   .split .stack > section { order: 2; }
   #totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  #totals button { padding: 11px 12px; }
+  #totals button { padding: 11px 10px; }
   #totals strong { font-size: 24px; }
+  #totals span { font-size: 11px; }
   #sections button { font-size: 13px; padding: 10px 2px; }
   #hub { padding-inline: 12px; }
-  .rangeLine { align-items: flex-start; flex-direction: column; }
-  #periods { width: 100%; }
+  .hubTitle { flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+  #periods { order: 1; width: 100%; }
   #periods button { flex: 1; padding: 7px 3px; }
+  #daily { height: 182px; }
+  #overview .card { padding: 14px; }
+  #point { width: 100%; justify-content: space-between; }
+  #point strong { margin-left: auto; }
   #bag strong { margin-top: 15px; }
   .compareTrial td, .compareTrial th { padding: 7px 3px; font-size: 12px; }
   #pickList { max-height: 44dvh; }
   #organize .formGrid input { padding-inline: 5px; }
   #trials .pair button { padding: 10px; }
+}
+@media (max-width: 480px) {
+  #totals button { gap: 1px; }
+  #totals strong { font-size: clamp(19px, 6vw, 24px); }
+  #sections { overflow-x: auto; }
+  #sections button { flex: 1 0 auto; padding-inline: 5px; }
+}
+@media (max-width: 360px) {
+  #sync svg, .menu summary svg { display: none; }
+  #sections button { padding-inline: 3px; font-size: 12px; }
 }
 .learningGrid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
 .learningActions { display: grid; gap: 14px; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); }

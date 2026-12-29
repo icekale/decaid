@@ -1,17 +1,22 @@
+import { curveAxes, difference, linearRange, sampleAt, sampleTime, temperatureRange, timeTicks } from './plot.js';
+import { fmt } from './findings.js';
+
 const find = selector => document.querySelector(selector);
 const canvas = find('#plot canvas');
 const ctx = canvas.getContext('2d');
-const tooltip = find('#tooltip');
+const table = find('#readings');
 const series = [
-  ['pressure', '压力', 'bar', '#008568'],
-  ['flow', '流量', 'mL/s', '#3976d4'],
+  ['pressure', '压力', 'bar', '#04775f'],
+  ['flow', '流量', 'mL/s', '#2569d0'],
+  ['weight', '重量', 'g', '#c56c15'],
   ['resistance', '粉饼阻力', 'bar·s/mL', '#784dae'],
-  ['weight', '重量', 'g', '#c47927'],
-  ['weight_flow', '重量流速', 'g/s', '#9d55b1'],
+  ['weight_flow', '重量流速', 'g/s', '#b43a87'],
   ['group_temperature', '冲煮头', '°C', '#d95250'],
   ['mix_temperature', '混水温度', '°C', '#a76646'],
 ];
 const active = new Set(['pressure', 'flow', 'weight']);
+let visible = [];
+let axes;
 const phases = { preinfusion: '预浸泡', pouring: '萃取' };
 let points = [];
 let reference = [];
@@ -22,10 +27,11 @@ let sampleTimes = [];
 let referenceGap, duration;
 let start, end, width, height, cursor, anchor, drag, gapLimit;
 const left = 38;
+const panelGap = 38;
 const right = () => width - 38;
 const x = time => left + (time - start) / (end - start) * (right() - left);
 const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
-const phaseName = point => phases[point.phase] || '';
+const phaseName = point => phases[point?.phase] || '';
 const gap = (index, data = points) => index > 0 && (data[index].break_before ||
   data[index].time - data[index - 1].time > (data === points ? gapLimit : referenceGap));
 
@@ -56,7 +62,59 @@ function withResistance(curve) {
     ? { ...p, resistance: p.pressure / p.flow } : p);
 }
 
-export function showCurve(view, other, band = []) {
+function updateLegend() {
+  const buttons = find('#legend').children;
+  visible = series.filter(([key], i) => active.has(key) && !buttons[i].disabled);
+  axes = curveAxes(visible);
+  canvas.classList.toggle('split', axes.lower.length > 0);
+  const compare = reference.length > 0 || visible.some(([key]) => points.some(p => p['target_' + key] != null));
+  table.classList.toggle('single', !compare);
+  const name = find('#otherName').textContent;
+  const note = compare ? ['差值 = 本杯 − ' + name + '（虚线）'] : [];
+  if (envelope.length) note.push('色带为收藏的 10%–90% 区间');
+  find('#lineKey').textContent = note.join(' · ');
+  const rows = table.tBodies[0];
+  rows.replaceChildren();
+  for (const [i, [key, label, unit, color]] of series.entries()) {
+    const button = buttons[i];
+    const selected = visible.some(([channel]) => key === channel);
+    const last = selected && visible.length === 1;
+    button.setAttribute('aria-pressed', selected);
+    button.setAttribute('aria-disabled', button.disabled || last);
+    button.title = last ? '至少保留一条曲线' : label + ' · ' + unit;
+    if (!selected) continue;
+    const row = rows.insertRow();
+    const header = document.createElement('th');
+    header.scope = 'row';
+    header.style.setProperty('--ink', color);
+    const suffix = document.createElement('small');
+    suffix.textContent = unit;
+    header.append(label, ' ', suffix);
+    row.append(header);
+    row.insertCell();
+    row.insertCell();
+    row.insertCell();
+  }
+}
+
+function readSample({ current, other, time }) {
+  const separateTimes = reference.length > 0;
+  const stamp = separateTimes && (current || other) ? '就近采样' : fmt(time, ' s', 2);
+  const phase = current || other ? phaseName(current) : '采样间断';
+  find('#sampleTime').textContent = [stamp, phase].filter(Boolean).join(' · ');
+  find('#currentTime').textContent = separateTimes ? fmt(current?.time, ' s', 3) : '';
+  find('#otherTime').textContent = separateTimes ? fmt(other?.time, ' s', 3) : '';
+  visible.forEach(([key], i) => {
+    const value = current?.[key];
+    const target = reference.length ? other?.[key] : current?.['target_' + key];
+    const cells = table.tBodies[0].rows[i].cells;
+    cells[1].textContent = value?.toFixed(2) ?? '—';
+    cells[2].textContent = target?.toFixed(2) ?? '—';
+    cells[3].textContent = difference(value, target);
+  });
+}
+
+export function showCurve(view, other, band = [], referenceName = '对比杯') {
   points = withResistance(view.curve);
   markers = other ? [] : view.diagnostics.events;
   envelope = band;
@@ -66,29 +124,30 @@ export function showCurve(view, other, band = []) {
   referenceGap = other && Math.max(0.8, 3 * other.features.sample_interval_stats.median);
   duration = Math.max(points.at(-1)?.time || 0, reference.at(-1)?.time || 0);
   sampleTimes = [...new Set([...points, ...reference].map(p => p.time))].sort((a, b) => a - b);
-  const empty = !points.length || (other && !reference.length);
-  find('#lineKey').textContent = other ? '实线为本杯 · 虚线为对比杯' : '虚线为目标值';
-  if (envelope.length) find('#lineKey').textContent = '实线为本杯 · 虚线为黄金杯 · 色带为收藏的 10%–90% 区间';
+  const channels = series.filter(([key]) => available(key));
+  const empty = !channels.length || !points.length || (other && !reference.length);
+  if (channels.length && !channels.some(([key]) => active.has(key))) active.add(channels[0][0]);
+  find('#otherName').textContent = other ? referenceName : '目标';
   find('#noCurve').hidden = !empty;
   for (const el of [find('#plot'), find('#legend'), find('#chartFoot'), find('.chart .pair')]) {
     el.hidden = empty;
   }
   find('#legend').replaceChildren();
-  for (const [key, name, unit, color] of series) {
+  for (const [key, name, , color] of series) {
     const button = document.createElement('button');
     button.textContent = name;
-    button.title = name + ' · ' + unit;
     button.style.setProperty('--ink', color);
-    button.setAttribute('aria-pressed', active.has(key));
-    button.disabled = !available(key);
+    button.disabled = !channels.some(([channel]) => channel === key);
     button.onclick = () => {
+      if (button.getAttribute('aria-disabled') === 'true') return;
       if (active.has(key)) active.delete(key);
       else active.add(key);
-      button.setAttribute('aria-pressed', active.has(key));
+      updateLegend();
       draw();
     };
     find('#legend').append(button);
   }
+  updateLegend();
   const gaps = points.filter((_, i) => gap(i)).length + reference.filter((_, i) => gap(i, reference)).length;
   const dropped = [...Object.values(skipped), ...Object.values(other?.curve_skipped || {})].reduce((total, n) => total + n, 0);
   find('#gaps').textContent = [gaps && gaps + ' 处采样间断', dropped && '跳过 ' + dropped + ' 帧'].filter(Boolean).join(' · ');
@@ -142,36 +201,38 @@ function drawPhases(top, bottom) {
   }
 }
 
-function axis(entries, secondary, top, bottom) {
-  const channels = entries.filter(([key]) => available(key));
+function axis(channels, secondary, top, bottom) {
   if (!channels.length) return;
-  let min = 0, max = 1;
+  const temperature = channels.every(([key]) => key.endsWith('temperature'));
+  let min = Infinity, max = -Infinity;
+  function include(value) {
+    if (value == null) return;
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
   for (const [key] of channels) {
     for (const point of points) {
-      min = Math.min(min, point[key] ?? 0);
-      max = Math.max(max, point[key] ?? 0, reference.length ? 0 : point['target_' + key] ?? 0);
+      include(point[key]);
+      if (!reference.length) include(point['target_' + key]);
     }
-    for (const point of reference) {
-      min = Math.min(min, point[key] ?? 0);
-      max = Math.max(max, point[key] ?? 0);
-    }
+    for (const point of reference) include(point[key]);
     for (const point of envelope) {
-      min = Math.min(min, point[key]?.[0] ?? 0);
-      max = Math.max(max, point[key]?.[1] ?? 0);
+      include(point[key]?.[0]);
+      include(point[key]?.[1]);
     }
   }
-  const low = Math.floor(min);
-  const high = low + 5 * Math.ceil((max - low) / 5);
+  const [low, high] = temperature ? temperatureRange(min, max) : linearRange(min, max);
   const y = value => bottom - (value - low) / (high - low) * (bottom - top);
   ctx.fillStyle = '#60736c';
   ctx.textAlign = secondary ? 'left' : 'right';
   for (let i = 0; i <= 5; i++) {
     const value = low + i * ((high - low) / 5);
-    ctx.fillText(value, secondary ? right() + 8 : left - 8, y(value) + 4, 29);
+    ctx.fillText(fmt(value, '', 2), secondary ? right() + 6 : left - 6, y(value) + 4, 31);
   }
   ctx.textAlign = secondary ? 'right' : 'left';
   const units = [...new Set(channels.map(item => item[2]))];
-  ctx.fillText(units.join(' · '), secondary ? width - 1 : 1, 12);
+  const unitY = channels === axes.lower ? top - panelGap / 2 + 4 : top - 25;
+  ctx.fillText(units.join(' · '), secondary ? width - 1 : 1, unitY, width - 56);
   ctx.save();
   ctx.beginPath();
   ctx.rect(left - 1, top - 2, right() - left + 2, bottom - top + 4);
@@ -194,7 +255,8 @@ function axis(entries, secondary, top, bottom) {
     for (const [data, field] of [[points, key], overlay]) {
       const actual = data === points && field === key;
       ctx.setLineDash(actual ? [] : [5, 4]);
-      ctx.lineWidth = actual ? 2.2 : 1.6;
+      ctx.lineWidth = actual ? 2.4 : 1.6;
+      ctx.globalAlpha = actual ? 1 : 0.72;
       ctx.beginPath();
       let connect = false;
       data.forEach((p, i) => {
@@ -214,65 +276,67 @@ function axis(entries, secondary, top, bottom) {
       });
       ctx.stroke();
     }
-    if (cursor?.current?.[key] != null) {
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
+    for (const [point, field] of [[cursor?.current, key], reference.length ? [cursor?.other, key] : [cursor?.current, 'target_' + key]]) {
+      if (point?.[field] == null || drag != null) continue;
+      const actual = point === cursor.current && field === key;
       ctx.beginPath();
-      ctx.arc(x(cursor.current.time), y(cursor.current[key]), 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = color;
+      ctx.arc(x(point.time), y(point[field]), actual ? 4.5 : 3.3, 0, Math.PI * 2);
+      ctx.fillStyle = actual ? color : 'white';
       ctx.fill();
+      ctx.strokeStyle = actual ? 'white' : color;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
   }
   ctx.restore();
 }
 
-function draw() {
-  tooltip.hidden = true;
-  width = canvas.clientWidth;
-  height = canvas.clientHeight;
-  if (!points.length || !width) return;
-  const scale = window.devicePixelRatio || 1;
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  ctx.scale(scale, scale);
-  ctx.font = '11px Inter, sans-serif';
-  const top = 37, bottom = height - 30;
-  drawPhases(top, bottom);
+function grid(top, bottom) {
   for (let i = 0; i <= 5; i++) {
     const row = top + i * (bottom - top) / 5;
     line(left, row, right(), row, '#dce6e0');
   }
-  const ticks = Math.max(3, Math.floor((right() - left) / 65));
-  for (let i = 0; i <= ticks; i++) {
-    const time = start + (end - start) * i / ticks;
+}
+
+function draw() {
+  width = canvas.clientWidth;
+  height = canvas.clientHeight;
+  if (!points.length || width <= left * 2 || end <= start) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  ctx.scale(scale, scale);
+  ctx.font = '12px Inter, system-ui, sans-serif';
+  const top = 37, bottom = height - 30;
+  const lowerTop = bottom - 100;
+  const upperBottom = axes.lower.length ? lowerTop - panelGap : bottom;
+  drawPhases(top, bottom);
+  grid(top, upperBottom);
+  if (axes.lower.length) grid(lowerTop, bottom);
+  for (const time of timeTicks(start, end, right() - left)) {
     const col = x(time);
     line(col, top, col, bottom, '#e3ebe6');
     ctx.textAlign = 'center';
     ctx.fillStyle = '#60736c';
-    ctx.fillText(Number(time.toFixed(end - start < 2 ? 2 : 1)) + 's', col, bottom + 20);
+    ctx.fillText(fmt(time, 's', 2), col, bottom + 20);
   }
-  const visible = series.filter(([key]) => active.has(key));
-  const secondary = ([key]) => key === 'weight' || key.endsWith('temperature');
-  axis(visible.filter(item => !secondary(item)), false, top, bottom);
-  axis(visible.filter(secondary), true, top, bottom);
+  if (cursor && drag == null) {
+    const col = x(cursor.time);
+    line(col, top, col, bottom, '#426f64');
+  }
+  axis(axes.primary, false, top, upperBottom);
+  axis(axes.secondary, true, top, upperBottom);
+  axis(axes.lower, true, lowerTop, bottom);
   find('#zoomOut').disabled = find('#resetZoom').disabled = start === 0 && end === duration;
   find('#zoomIn').disabled = end - start < 0.25;
   if (drag != null) {
     ctx.fillStyle = '#196a5130';
     ctx.fillRect(x(anchor), top, x(drag) - x(anchor), bottom - top);
-  } else if (cursor) {
-    const col = x(cursor.time);
-    line(col, top, col, bottom, '#426f64');
-    const values = [cursor.time.toFixed(2) + ' s  ' + (reference.length ? '本杯 / 对比杯' : phaseName(cursor.current))];
-    for (const [key, name, unit] of series) {
-      const target = reference.length ? cursor.other?.[key] : cursor.current['target_' + key];
-      const actual = cursor.current?.[key]?.toFixed(2) ?? '—';
-      const suffix = reference.length || target != null ? ' / ' + (target?.toFixed(2) ?? '—') : '';
-      values.push(name + '  ' + actual + suffix + ' ' + unit);
-    }
-    tooltip.textContent = values.join('\n');
-    tooltip.hidden = false;
-    tooltip.style.left = clamp(col > width / 2 ? col - tooltip.offsetWidth - 12 : col + 12,
-                               0, width - tooltip.offsetWidth) + 'px';
   }
+  const commonEnd = Math.min(end, points.at(-1).time, reference.at(-1)?.time ?? end);
+  readSample(cursor ?? reading(commonEnd >= start ? commonEnd : end));
 }
 
 function zoom(factor) {
@@ -286,22 +350,16 @@ function zoom(factor) {
 find('#zoomIn').onclick = () => zoom(0.5);
 find('#zoomOut').onclick = () => zoom(2);
 find('#resetZoom').onclick = canvas.ondblclick = reset;
-function nearest(data, time, tolerance) {
-  if (!data.length || time > data.at(-1).time) return null;
-  const nearest = data.reduce((best, p) => Math.abs(p.time - time) < Math.abs(best.time - time) ? p : best);
-  return Math.abs(nearest.time - time) <= tolerance / 2 ? nearest : null;
-}
-
-function selectTime(time) {
-  const current = nearest(points, time, gapLimit);
-  const other = nearest(reference, time, referenceGap);
-  cursor = current || other ? { time: reference.length ? time : current.time, current, other } : null;
+function reading(time) {
+  const current = sampleAt(points, time, gapLimit, start, end);
+  const other = sampleAt(reference, time, referenceGap, start, end);
+  return { time: sampleTime(time, current, other), current, other };
 }
 
 function inspect(event) {
   const col = event.clientX - canvas.getBoundingClientRect().left;
   const time = start + clamp((col - left) / (right() - left), 0, 1) * (end - start);
-  selectTime(time);
+  cursor = reading(time);
   if (anchor != null && Math.abs(x(anchor) - col) > 7) drag = time;
   draw();
   return time;
@@ -321,11 +379,16 @@ canvas.onpointerup = () => {
   anchor = drag = null;
   draw();
 };
-canvas.onpointercancel = canvas.onpointerleave = canvas.onblur = () => {
+function clearCursor() {
   anchor = drag = cursor = null;
   draw();
+}
+canvas.onpointercancel = canvas.onblur = clearCursor;
+canvas.onpointerleave = event => {
+  if (event.pointerType === 'mouse' && anchor == null) clearCursor();
 };
 canvas.onkeydown = event => {
+  if (event.key === 'Escape') return clearCursor();
   if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
   event.preventDefault();
   const inside = sampleTimes.filter(time => time >= start && time <= end);
@@ -333,7 +396,7 @@ canvas.onkeydown = event => {
   const time = event.key === 'ArrowRight'
     ? inside.find(t => !cursor || t > cursor.time) ?? inside.at(-1)
     : inside.findLast(t => !cursor || t < cursor.time) ?? inside[0];
-  selectTime(time);
+  cursor = reading(time);
   draw();
 };
 new ResizeObserver(draw).observe(canvas);

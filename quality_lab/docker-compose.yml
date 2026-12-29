@@ -1,7 +1,7 @@
 services:
   quality-lab:
     build: .
-    image: decaid-quality-lab:0.16.0
+    image: decaid-quality-lab:0.17.0
     restart: unless-stopped
     ports:
       - "127.0.0.1:8787:8787"

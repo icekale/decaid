@@ -54,6 +54,7 @@ ASSETS = {
     "/ui/assistant.js": ("assistant.js", "text/javascript"),
     "/ui/findings.js": ("findings.js", "text/javascript"),
     "/ui/chart.js": ("chart.js", "text/javascript"),
+    "/ui/plot.js": ("plot.js", "text/javascript"),
     "/ui/stats.js": ("stats.js", "text/javascript"),
     "/ui/learning.js": ("learning.js", "text/javascript"),
     "/ui/deeplink.js": ("deeplink.js", "text/javascript"),

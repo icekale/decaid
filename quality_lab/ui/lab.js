@@ -69,7 +69,7 @@ function renderComparison(data, view, other) {
   $('#goldStatus').textContent = '同批同方 · 最近收藏 ' + date(other.shot_timestamp) + ' · 共同时间 ' + comparison.seconds
     + ' s · ' + data.count + ' 杯参考' + (data.count < 3 ? '，满 3 杯显示区间' : '');
   $('.chart').hidden = $('#reproduce').hidden = false;
-  showCurve(view, other, data.band);
+  showCurve(view, other, data.band, '黄金杯');
   showComparison(view, other);
   const errors = $('#phaseErrors');
   errors.replaceChildren();

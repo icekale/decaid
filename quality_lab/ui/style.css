@@ -3,9 +3,9 @@
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   color: #1c332d;
-  background: #f5f7f5;
-  --line: #e1e7e3;
-  --muted: #667973;
+  background: #f3f6f5;
+  --line: #dfe7e3;
+  --muted: #586e67;
   --green: #11654f;
   --light: #e5f3ec;
 }
@@ -89,7 +89,7 @@ main > * { min-width: 0; overflow: auto; scrollbar-width: thin; scrollbar-color:
 #detail h1 { margin: 11px 0 5px; }
 #context, #stamp { white-space: pre-wrap; font-size: 13px; }
 #workspace { margin: 18px 0; gap: 0; border-bottom: 1px solid #d6e1db; }
-#workspace button { flex: 1; padding: 8px 2px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+#workspace button { flex: 1 0 auto; padding: 8px 2px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
 #workspace button[aria-pressed=true] { color: var(--green); border-color: var(--green); font-weight: 650; }
 #assistant h2 { color: var(--green); }
 #assistant > .bar { min-height: 30px; }
@@ -150,17 +150,55 @@ dialog::backdrop { background: #0b211c55; }
 #metrics div + div { border-left: 1px solid #d7e0da; padding-left: clamp(12px, 2vw, 35px); }
 #metrics strong { display: block; margin-top: 5px; font-size: clamp(19px, 1.6vw, 27px); letter-spacing: -.04em; }
 #metrics div:last-child strong { color: var(--green); }
-.card { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 18px 19px; min-width: 0; }
-#legend, #chartFoot { display: flex; flex-wrap: wrap; gap: 6px 14px; }
-#legend { margin: 13px 0; }
-#legend button { padding: 2px 0; font-size: 12px; color: var(--muted); border: 0; }
-#legend button::before { content: ''; width: 9px; height: 9px; background: var(--ink); border-radius: 3px; }
-#legend button[aria-pressed=false]::before { background: white; box-shadow: inset 0 0 0 1px var(--ink); }
-#legend button[aria-pressed=true] { color: #243c34; }
-#plot { position: relative; }
+.card { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 18px 19px; min-width: 0; box-shadow: 0 2px 5px #1c332d05; }
+.chart { container-type: inline-size; }
+.chart .pair button { min-width: 34px; min-height: 34px; }
+#legend, #chartFoot { display: flex; flex-wrap: wrap; gap: 6px; }
+#legend { margin: 12px 0 16px; }
+#legend button { padding: 6px 9px; min-height: 34px; font-size: 12px; color: var(--muted); }
+#legend button::before, #readings tbody th::before { display: inline-block; content: ''; width: 9px; height: 9px; background: var(--ink); border-radius: 50%; }
+#legend button[aria-pressed=false]::before { background: white; box-shadow: inset 0 0 0 1.5px var(--ink); }
+#legend button[aria-pressed=true] { color: #152d26; background: color-mix(in srgb, var(--ink) 8%, white); border-color: color-mix(in srgb, var(--ink) 35%, white); }
+#legend button[aria-pressed=true]:hover { border-color: var(--ink); }
+#legend button[aria-disabled=true] { cursor: default; }
 canvas { width: 100%; height: clamp(238px, 31vh, 380px); display: block; touch-action: pan-y; cursor: crosshair; }
-#tooltip { position: absolute; top: 34px; pointer-events: none; background: #17372ef2; color: white; white-space: pre; padding: 11px 14px; border-radius: 8px; font-size: 12px; line-height: 1.8; }
-#chartFoot { justify-content: space-between; margin-top: 5px; font-size: 11px; }
+#plot canvas.split { height: calc(clamp(238px, 31vh, 380px) + 138px); }
+#readings { width: 100%; margin-top: 10px; font-size: 13px; table-layout: fixed; border-spacing: 0; }
+#readings th, #readings td { text-align: right; padding: 6px 10px; line-height: 1.4; }
+#readings th { font-weight: 550; }
+#readings th:first-child { text-align: left; width: 40%; }
+#readings thead th { color: var(--muted); font-size: 12px; background: #f0f5f3; }
+#readings #sampleTime { color: #175946; border-radius: 7px 0 0 7px; }
+#readings thead th:last-child, #readings.single th:nth-child(2) { border-radius: 0 7px 7px 0; }
+#readings thead th:nth-child(2)::before, #otherName::before { content: ''; display: inline-block; width: 15px; height: 2px; margin: 0 6px 3px 0; background: currentColor; }
+#otherName::before { background: repeating-linear-gradient(to right, currentColor 0 4px, transparent 4px 7px); }
+#readings thead small:not(:empty) { display: block; white-space: nowrap; font-size: 11px; }
+#readings.single tr > :nth-child(n+3) { display: none; }
+#readings tbody th::before { margin-right: 8px; }
+#readings tbody small { white-space: nowrap; }
+#readings tbody tr + tr > * { border-top: 1px solid #ecf0ee; }
+#readings td:nth-child(2) { font-weight: 650; }
+#readings td:last-child { color: var(--muted); }
+#chartFoot { justify-content: space-between; margin-top: 9px; font-size: 12px; }
+#chartFoot span:empty { display: none; }
+#chartFoot span:last-child { margin-left: auto; }
+@container (max-width: 550px) {
+  #legend button { padding-inline: 5px; }
+}
+@container (max-width: 500px) {
+  #legend { display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 12px; gap: 5px; }
+  #legend button { padding-inline: 2px; gap: 4px; min-height: 36px; }
+  #readings th, #readings td { padding: 6px 4px; font-size: 12px; }
+  #readings tbody th::before { margin-right: 4px; }
+  #readings thead th:nth-child(2)::before, #otherName::before { width: 11px; margin-right: 3px; }
+  #readings tbody small, #chartFoot { font-size: 11px; }
+}
+@container (max-width: 300px) {
+  #legend { grid-template-columns: repeat(3, 1fr); }
+  #readings th, #readings td { padding-inline: 2px; }
+  #readings thead th:nth-child(2)::before, #otherName::before { display: none; }
+  #readings thead small:not(:empty) { font-size: 10px; }
+}
 #gaps, #issues summary { color: #986526; }
 #noCurve { padding: 80px 0; text-align: center; color: var(--muted); }
 .info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
@@ -324,7 +362,7 @@ details[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
   #numbers td:first-child { grid-column: 1 / -1; font-size: 13px; font-weight: 650; }
   #numbers td:not(:first-child)::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--muted); font-weight: 400; font-size: 11px; }
   .info { grid-template-columns: 1fr; }
+  .chart { padding: 14px; }
   #chartFoot { gap: 5px; }
-  #legend { gap: 8px 12px; }
   #lastSync + button, .menu summary { padding: 8px; }
 }

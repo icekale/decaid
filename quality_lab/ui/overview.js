@@ -1,5 +1,17 @@
+import { fmt } from './findings.js';
+
 const DAY = 86400000;
 const dateKey = ms => new Date(ms).toISOString().slice(0, 10);
+const units = {
+  count: '杯', duration_seconds: 's', pressure: 'bar', flow: 'mL/s', temperature: '°C',
+  rating: '分', dose_g: 'g', spread: 's',
+};
+
+export function dailyValue(metric, value) {
+  if (!Number.isFinite(value)) return '—';
+  if (metric === 'ratio') return '1∶' + fmt(value, '', 2);
+  return fmt(value, ' ' + units[metric], 2);
+}
 
 export function calendarStatus({ items, today, timezone }) {
   const unknown = items.filter(row => !row.day).length;

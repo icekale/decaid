@@ -153,6 +153,7 @@ def test_browser_boundary_and_malformed_reviews(shot_api):
     assert "萃取助手".encode() in html
     assert _request(base + "/ui/assistant.js")[0] == 200
     assert _request(base + "/ui/findings.js")[0] == 200
+    assert _request(base + "/ui/plot.js")[0] == 200
     assert _request(base + "/ui/../config.py")[0] == 404
     view = _json(url)[2]
     valid = _edit(view, {"state": "accepted"})

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarStatus, inWindow, daily, priorities, stability } from '../ui/overview.js';
+import { calendarStatus, inWindow, daily, dailyValue, priorities, stability } from '../ui/overview.js';
 
 const today = '2026-01-02';
 const items = [0, 1, 6, 7, 29, 30, 89, 90, -1, null].map((days, index) => ({
@@ -37,6 +37,15 @@ test('priority queue preserves unrated records and surfaces unexplored settings 
     { ...items[4], setting: '3' }, { ...items[5], eligible: false }]);
   assert.deepEqual(new Set(chosen.map(x => x.row.source_shot_id)), new Set(['1','2','3','4']));
   assert.ok(chosen.findIndex(x => x.row.attention) < chosen.findIndex(x => x.row === items[2]));
+});
+
+test('daily readouts preserve zero, missing values, units and brew ratios', () => {
+  assert.equal(dailyValue('count', 4), '4 杯');
+  assert.equal(dailyValue('rating', 0), '0 分');
+  assert.equal(dailyValue('rating', null), '—');
+  assert.equal(dailyValue('ratio', null), '—');
+  assert.equal(dailyValue('ratio', 2.063), '1∶2.06');
+  assert.equal(dailyValue('spread', 0.261), '0.26 s');
 });
 
 test('daily consumption sums known doses and keeps missing days blank', () => {

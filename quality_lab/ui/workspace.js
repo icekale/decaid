@@ -105,6 +105,7 @@ export function createWorkspace({ request, reviewUrl, element, notify, ready, so
     }
     $('main').hidden = next !== 'history';
     $('#hub').hidden = next === 'history';
+    $('#periods').hidden = $('#calendar').hidden = true;
     for (const section of Object.keys(titles)) $('#' + section).hidden = true;
     $('#hub h1').textContent = titles[next] || '';
     window.scrollTo(0, 0);
@@ -137,6 +138,8 @@ export function createWorkspace({ request, reviewUrl, element, notify, ready, so
       status.textContent = data.items.length ? '' : '暂无记录，请先同步 Decaid 历史。';
     } catch (error) {
       if (generation === token) status.textContent = '读取失败。' + error.message;
+    } finally {
+      if (generation === token) $('#periods').hidden = $('#calendar').hidden = $('#overview').hidden;
     }
   }
 
