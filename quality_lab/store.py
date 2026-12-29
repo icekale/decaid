@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
-from . import advice, batches, beans, diagnostics, experiments, golden, insights, prediction, reports, reviews
+from . import advice, batches, beans, diagnostics, experiments, golden, insights, notify, prediction, reports, reviews
 from .canonical import canonical_json
 from .features import (
     EXTRACTOR_VERSION,
@@ -21,7 +21,7 @@ from .profiles import display_name
 from .rules import evaluate
 from .time_utils import local_datetime, parse_iso_datetime, to_utc_iso
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS source_shots (
@@ -157,7 +157,7 @@ def init_db(connection: sqlite3.Connection) -> None:
         if version < SCHEMA_VERSION:
             connection.executescript("BEGIN IMMEDIATE;" + SCHEMA_SQL + reviews.SCHEMA_SQL
                                      + diagnostics.SCHEMA_SQL + beans.SCHEMA_SQL + batches.SCHEMA_SQL
-                                     + experiments.SCHEMA_SQL)
+                                     + experiments.SCHEMA_SQL + notify.SCHEMA_SQL)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         missing = connection.execute(
             """SELECT r.id FROM source_shot_revisions r
@@ -580,6 +580,15 @@ def get_source_shot_detail(
         "revision_count": len(revision_rows),
         "revisions": [dict(row) for row in revision_rows],
     }
+
+
+def prediction_for(connection: sqlite3.Connection, source: str, shot_id: str) -> dict[str, Any]:
+    shot_row, revision = _require_current_shot(connection, source, shot_id, False)
+    features = features_for_revision(connection, source, shot_id, revision)
+    assessment = evaluate(features)
+    estimate, _ = prediction.predict(connection, shot_row, reviews.current(connection, source, shot_id),
+                                     features, assessment["data_completeness"]["complete"])
+    return estimate
 
 
 def review_detail(connection: sqlite3.Connection, source: str, shot_id: str,

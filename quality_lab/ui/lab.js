@@ -215,18 +215,19 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     }
   }
 
-  async function openQuick(id, source) {
+  async function openQuick(id, source, linked) {
     if (busy || !ready()) return;
     busy = true;
     try {
-      const view = await request(reviewUrl(id));
+      const view = linked || await request(reviewUrl(id));
       if (!ready() || document.querySelector('dialog[open]')) return;
-      if (view.source_instance !== source || !view.bean.eligible || view.review?.rating != null) {
+      if (view.source_instance !== source || view.source_shot_id !== id || !view.bean.eligible || view.review?.rating != null) {
         throw new Error('这杯已更新，请刷新待品饮列表。');
       }
       showQuick(view, view.review || {});
       $('#quick details').open = false;
       quick.showModal();
+      return true;
     } catch (error) { notify(error.message); }
     finally { busy = false; }
   }

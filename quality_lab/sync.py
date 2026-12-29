@@ -5,9 +5,9 @@ import logging
 import sqlite3
 from contextlib import closing, contextmanager
 from tempfile import TemporaryFile
-from typing import Any, Callable, Iterator, TextIO
+from typing import Any, Callable, Iterator, Sequence, TextIO
 
-from . import beans
+from . import beans, notify
 from .canonical import (
     SourceDataError,
     canonical_json,
@@ -91,13 +91,15 @@ def perform_sync(
     *,
     now_factory: Callable[[], str] = utc_now_iso,
     confirm_deletions: str | None = None,
+    destinations: Sequence[notify.Destination] = (),
 ) -> dict[str, Any]:
     with sync_lock(connection):
-        return _sync(connection, client, source_instance, now_factory, confirm_deletions)
+        return _sync(connection, client, source_instance, now_factory, confirm_deletions, destinations)
 
 
 def _sync(connection: sqlite3.Connection, client: DecaidClient, source_instance: str,
-          now_factory: Callable[[], str], confirm_deletions: str | None) -> dict[str, Any]:
+          now_factory: Callable[[], str], confirm_deletions: str | None,
+          destinations: Sequence[notify.Destination] = ()) -> dict[str, Any]:
     started_at = now_factory()
     with TemporaryFile(mode="w+", encoding="utf-8") as staged, connection:
         try:
@@ -115,7 +117,8 @@ def _sync(connection: sqlite3.Connection, client: DecaidClient, source_instance:
             errors = [{"shot_id": None, "error": message}]
         else:
             summary = reconcile(
-                connection, client, source_instance, raw_ids, started_at, now_factory, staged, confirm_deletions
+                connection, client, source_instance, raw_ids, started_at, now_factory, staged, confirm_deletions,
+                destinations=destinations,
             )
             errors = summary["errors"]
         save_sync_state(
@@ -144,6 +147,7 @@ def reconcile(
     confirm_deletions: str | None = None,
     *,
     incremental: bool = False,
+    destinations: Sequence[notify.Destination] = (),
 ) -> dict[str, Any]:
     counters = _new_counters()
     errors = []
@@ -202,6 +206,7 @@ def reconcile(
                     "errors": errors,
                 }
 
+    new_shots: list[notify.NewShot] = []
     for line in staged:
         canonical_hash, input_hash, canonical_text = line.rstrip("\n").split("\t", 2)
         shot = json.loads(canonical_text)
@@ -277,6 +282,10 @@ def reconcile(
                 if existing_shot is None:
                     beans.link_new(connection, source_instance, shot_id)
 
+            if existing_shot is None:
+                new_shots.append(notify.NewShot(shot_id, timestamp_utc, input_hash))
+            elif restored:
+                notify.cancel_pending(connection, source_instance, shot_id, "restored")
             counters["processed"] += 1
             counters["feature_computed" if computed else "feature_reused"] += 1
             if existing_revision is None:
@@ -304,6 +313,10 @@ def reconcile(
         counters["soft_deleted"] = len(disappeared)
 
     status = "partial" if errors else "ok"
+    finished_at = now_factory()
+    notify.queue_new_shots(connection, source_instance, new_shots, destinations, finished_at)
+    if status == "ok":
+        notify.establish_baseline(connection, source_instance, finished_at)
     LOGGER.info(
         "sync source=%s status=%s listed=%d created=%d updated=%d unchanged=%d "
         "soft_deleted=%d errors=%d",
@@ -320,7 +333,7 @@ def reconcile(
         "source_instance": source_instance,
         "status": status,
         "started_at": started_at,
-        "finished_at": now_factory(),
+        "finished_at": finished_at,
         **counters,
         "error_count": len(errors),
         "errors": errors,

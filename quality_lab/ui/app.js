@@ -5,6 +5,7 @@ import { adviceCopy, date, doseLabels, fmt, percent, predictionCopy } from './fi
 import { answer } from './assistant.js';
 import { createLab, describe, showDiagnostics, statuses as diagnosticStatuses } from './lab.js';
 import { createWorkspace } from './workspace.js';
+import { parseDeepLink } from './deeplink.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#review');
@@ -34,6 +35,8 @@ let mode = 'detail';
 let lastTopic;
 let pinnedId, pickerRequest, pickerTimer;
 let comparisonRequest = 0;
+let pendingLink;
+let openingLink = false;
 const limit = 30;
 const reviewUrl = id => '/api/v1/source-shots/' + encodeURIComponent(id) + '/review';
 const detailUrl = id => reviewUrl(id) + '?include_deleted=true&window=' + $('#window').value
@@ -114,12 +117,12 @@ async function health() {
 }
 
 async function watchHistory() {
-  if (document.hidden || syncing || busy || $('dialog[open]')) return;
+  if (document.hidden || syncing || busy || openingLink || $('dialog[open]')) return;
   const version = await health();
-  if (version === historyVersion || syncing || busy || dirty || $('dialog[open]') || filterParams() !== query) return;
+  if (version === historyVersion || syncing || busy || dirty || openingLink || $('dialog[open]') || filterParams() !== query) return;
   if (await refreshHistory()) {
     historyVersion = version;
-    await Promise.all([lab.refreshTools(true), hub.refresh()]);
+    await Promise.all([updateInbox(true), hub.refresh()]);
   }
 }
 
@@ -711,6 +714,7 @@ function lock(value) {
     filtersPending = false;
     if (filterParams() !== query) queueMicrotask(applyFilters);
   }
+  if (!value && pendingLink) queueMicrotask(openLink);
 }
 
 function resetFilters(values = query) {
@@ -722,7 +726,7 @@ function resetFilters(values = query) {
   }
 }
 
-async function load(position, params, preferId) {
+async function load(position, params, preferId, expectedSource) {
   let offset = Math.max(0, Math.floor(position / limit) * limit);
   const focus = preferId ? '&focus=' + encodeURIComponent(preferId) : '';
   const getPage = () => request('/api/v1/history?' + params + '&local_dates=true&limit=' + limit + '&offset=' + offset + focus);
@@ -731,10 +735,13 @@ async function load(position, params, preferId) {
     offset = Math.floor((result.total - 1) / limit) * limit;
     result = await getPage();
   }
-  const selected = result.items.find(row => row.source_shot_id === preferId)
-    || result.items[Math.max(0, Math.min(position - result.offset, result.items.length - 1))];
+  const match = result.items.find(row => row.source_shot_id === preferId);
+  if (expectedSource && result.source_instance !== expectedSource) throw new Error('来源已变更，请刷新。');
+  if (expectedSource && !match) throw new Error('该杯已更新，请刷新。');
+  const selected = match || result.items[Math.max(0, Math.min(position - result.offset, result.items.length - 1))];
   const detail = selected ? await request(detailUrl(selected.source_shot_id)) : null;
   if (detail && detail.source_instance !== result.source_instance) throw new Error('来源已变更，请刷新。');
+  if (expectedSource && (detail.source_shot_id !== preferId || detail.soft_deleted_at)) throw new Error('该杯已更新，请刷新。');
   if (result.source_instance !== page?.source_instance || pinnedId === detail?.source_shot_id) pinnedId = null;
   clearChat();
   view = detail;
@@ -755,7 +762,7 @@ async function load(position, params, preferId) {
   $('#more').classList.toggle('filtered', [...$('#advanced').querySelectorAll('input,select')].some(el => el.type === 'checkbox' ? el.checked : el.value));
 }
 
-async function navigate(position = 0, params = query, preferId) {
+async function navigate(position = 0, params = query, preferId, expectedSource) {
   if (busy) return;
   if (dirty && !confirm('本杯还有未保存的标注。放弃草稿并继续？')) {
     clearTimeout(searchTimer);
@@ -765,7 +772,7 @@ async function navigate(position = 0, params = query, preferId) {
   const focused = document.activeElement;
   lock(true);
   try {
-    await load(position, params, preferId);
+    await load(position, params, preferId, expectedSource);
     return true;
   } catch (error) {
     if (params === filterParams()) resetFilters();
@@ -936,12 +943,50 @@ $('#rating').oninput = () => {
     button.setAttribute('aria-pressed', button.dataset.value === $('#rating').value);
   }
 };
+function queueLink() {
+  pendingLink = parseDeepLink(location.hash);
+  return openLink();
+}
+
+async function openLink() {
+  if (!pendingLink || openingLink || busy || $('dialog[open]')) return;
+  const hash = location.hash;
+  const link = pendingLink;
+  pendingLink = null;
+  openingLink = true;
+  try {
+    if (!page || link.source !== page.source_instance) return notify('通知链接来自其他 Decaid 来源，未打开。');
+    if (!ready()) return notify('请先保存当前标注，再打开通知链接。');
+    const linked = await request(reviewUrl(link.shot));
+    if (hash !== location.hash) return;
+    if (linked.source_instance !== link.source) return notify('通知链接来自其他 Decaid 来源，未打开。');
+    if (busy || $('dialog[open]')) {
+      pendingLink = link;
+      return;
+    }
+    if (!ready()) return notify('请先保存当前标注，再打开通知链接。');
+    const rated = linked.review?.rating != null;
+    const opened = rated || link.view === 'report' || !linked.bean.eligible
+      ? await selectShot(link.shot, link.source, 'report')
+      : await lab.openQuick(link.shot, link.source, linked);
+    if (opened && hash === location.hash) {
+      if (rated) notify('这杯已评分，已打开萃取报告。');
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    openingLink = false;
+    if (pendingLink) queueMicrotask(openLink);
+  }
+}
+
 function refreshHistory(id = view?.source_shot_id) {
   return navigate(page?.offset || 0, query, id);
 }
 
 function updateInbox(prompt = false) {
-  return lab.refreshTools(prompt).catch(error => notify(error.message));
+  return lab.refreshTools(prompt && !pendingLink && !openingLink).catch(error => notify(error.message));
 }
 
 async function refreshLab(id) {
@@ -956,14 +1001,15 @@ async function selectShot(id, source, nextMode = 'detail', section) {
   mode = nextMode;
   if (section) report.select(section);
   resetFilters('');
-  if (!await navigate(0, '', id)) {
+  if (!await navigate(0, '', id, source)) {
     mode = previous;
+    resetFilters();
     return;
   }
-  if (view?.source_shot_id !== id) return notify('该杯已更新，请刷新。');
   hub.showHistory();
   $('#detail').scrollTop = 0;
   if (matchMedia('(max-width: 1060px)').matches) $('#detail').scrollIntoView();
+  return true;
 }
 
 const ready = () => !busy && !dirty && filterParams() === query;
@@ -998,7 +1044,10 @@ window.onbeforeunload = event => {
 buildEditor();
 historyVersion = await health().catch(error => notify(error.message));
 await navigate();
-await Promise.all([updateInbox(true), hub.refresh()]);
+window.addEventListener('hashchange', queueLink);
+document.addEventListener('close', openLink, true);
+pendingLink = parseDeepLink(location.hash);
+await Promise.all([updateInbox(true), openLink(), hub.refresh()]);
 if (autoSync) {
   const poll = async () => {
     try {

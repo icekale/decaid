@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from quality_lab import beans, diagnostics, reviews, store
+from quality_lab import beans, diagnostics, notify, reviews, store
 from quality_lab.client import DecaidClient
 from quality_lab.sync import perform_sync
 from test_api_cli import SOURCE, _json, api
@@ -137,21 +137,26 @@ def test_batch_sync_and_post_edit_prevent_partial_writes(api, fake_decaid, db):
 
 def test_upgrade_from_v3_with_beans_reviews_and_revisions(db_path, fake_decaid):
     with closing(store.connect(db_path)) as db:
-        db.executescript(store.SCHEMA_SQL + reviews.SCHEMA_SQL + diagnostics.SCHEMA_SQL + beans.SCHEMA_SQL)
-        db.execute('PRAGMA user_version=3')
+        db.executescript(store.SCHEMA_SQL + reviews.SCHEMA_SQL + diagnostics.SCHEMA_SQL + beans.SCHEMA_SQL
+                         + notify.SCHEMA_SQL)
         fake_decaid.shots = {'1': espresso(1)}
         perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
         label(db, 1, 0, golden=True)
         beans.save(db, SOURCE, {'source_instance': SOURCE, 'expected_version': 0, 'active': 'lot',
                                 'batch': {'batch': 'lot', 'name': '原豆'}})
         original = reviews.events(db, SOURCE, '1')
+        db.execute('DROP TABLE notification_outbox')
+        db.execute('DROP TABLE notification_baseline')
+        db.execute('PRAGMA user_version=3')
         store.init_db(db)
         store.init_db(db)
-        assert db.execute('pragma user_version').fetchone()[0] == 4
+        assert db.execute('pragma user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert reviews.events(db, SOURCE, '1') == original
         assert beans.book(db, SOURCE)['active'] == 'lot'
         assert db.execute('select count(*) from annotation_batches').fetchone()[0] == 0
         assert db.execute('select count(*) from experiments').fetchone()[0] == 0
+        assert notify.has_baseline(db, SOURCE)
+        assert db.execute('select count(*) from notification_outbox').fetchone()[0] == 0
         assert db.execute('pragma integrity_check').fetchone()[0] == 'ok'
         assert not db.execute('pragma foreign_key_check').fetchall()
 

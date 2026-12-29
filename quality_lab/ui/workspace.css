@@ -135,3 +135,15 @@
   #organize .formGrid input { padding-inline: 5px; }
   #trials .pair button { padding: 10px; }
 }
+.learningGrid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.learningActions { display: grid; gap: 14px; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 791px) {
+  .learningActions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .learningActions > :last-child { grid-column: 2; grid-row: 1 / span 2; }
+}
+.learningGrid section.card { margin: 0; min-width: 0; }
+.learningGrid section > button { margin-top: 10px; }
+.learningGrid h2 + p { margin-top: 8px; }
+.learningGate { grid-column: 1 / -1; }
+.gapRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+#learningBody button { min-height: 36px; }

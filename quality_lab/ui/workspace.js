@@ -2,10 +2,11 @@ import { date, fmt } from './findings.js';
 import { dashboard } from './dashboard.js';
 import { organizer } from './organize.js';
 import { experiments } from './trials.js';
+import { learning } from './learning.js';
 
 const $ = selector => document.querySelector(selector);
-const titles = { overview: '萃取总览', organize: '批量整理', trials: '调参实验' };
-const endpoints = { organize: 'batches', trials: 'experiments' };
+const titles = { overview: '萃取总览', learning: '学习中心', organize: '批量整理', trials: '调参实验' };
+const endpoints = { organize: 'batches', trials: 'experiments', learning: 'learning' };
 const labels = { pending: '未标注', accepted: '已标注', excluded: '已排除', stale: '待复核' };
 const origins = { manual: '手填', target: '同目标', annotation: '源注释' };
 
@@ -132,7 +133,7 @@ export function createWorkspace({ request, reviewUrl, element, notify, ready, so
       }
       loadedSource = data.source_instance;
       panel.hidden = false;
-      pages[page].draw(data, extra?.items);
+      pages[page].draw(data, page === 'learning' ? extra : extra?.items);
       status.textContent = data.items.length ? '' : '暂无记录，请先同步 Decaid 历史。';
     } catch (error) {
       if (generation === token) status.textContent = '读取失败。' + error.message;
@@ -143,7 +144,8 @@ export function createWorkspace({ request, reviewUrl, element, notify, ready, so
     report: (row, section) => selectShot(row.source_shot_id, loadedSource, 'report', section),
     go, submit, post, refresh, refreshLab, source, reviewUrl, request, ready,
     openTrials: () => { display('trials'); return refresh(); } };
-  const pages = { overview: dashboard(shared), organize: organizer(shared), trials: experiments(shared) };
+  const pages = { overview: dashboard(shared), learning: learning(shared), organize: organizer(shared),
+    trials: experiments(shared) };
   for (const tab of document.querySelectorAll('[data-page]')) tab.onclick = () => go(tab.dataset.page);
   $('#reloadHub').onclick = refresh;
   $('#goBeans').onclick = $('#editBag').onclick = () => $('#beans').click();

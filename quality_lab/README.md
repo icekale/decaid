@@ -1,4 +1,4 @@
-# Decaid Quality Lab (Phase 8.3)
+# Decaid Quality Lab (Phase 8.8 · 0.16.0)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -153,6 +153,59 @@ See the [model design](../doc/plans/archive/quality-lab-phase-3/design.md) for d
 and the [Phase 4 design](../doc/plans/archive/quality-lab-phase-4/design.md) for revised thresholds.
 The validation gate favors withholding estimates. Real but noisy preferences can still
 produce a `weak` result, even with a hundred ratings.
+
+## Learning centre
+
+Open **学习** on the overview. It shows, for each original profile title, how close the personal rating
+estimator is to its gate. The **next** basis counts every eligible rated shot earlier than now. The
+**reference** basis is the latest eligible shot of that profile, and it reuses the same estimator as that
+shot's rating prediction, including `distant` and `incomplete` states. Both use the existing eligibility
+rules, the 35-rating minimum, the 20-shot validation count and the 70% win and error-reduction gate. 35 is a
+minimum, not a guarantee. A valid 0 is a rating. Uniform ratings stay uniform. Reverse backfilling has no
+earlier training data for each held-out shot, so validation reports `validating` until the order is fixed.
+
+The page also shows the personal tuning conditions, with links to **调参实验**, and the data gaps. Group counts
+describe coverage by batch, grinder and dial. A recommendation also needs comparable settings, overlapping
+times and a passing statistical test. Gap lists open the matching shots in the existing record dialog. Yield equal to
+the target is a real measurement. Dose equal to the target, or not above zero, counts as missing. Source
+enjoyment counts when it is normalized to 0 < score ≤ 10, the shot is eligible and no local rating exists.
+This matches the **将 Decaid 喜好分 … 填入草稿** prompt.
+
+## Phone notifications
+
+Notifications are off by default. Each channel activates only when its setting is present. Sending happens in
+a background thread. Sync stores events in SQLite in the same transaction as the new shot. The first successful
+sync for each source establishes a baseline, including an empty successful poll. Partial initial runs keep
+notifications on hold until sync succeeds. Upgrades establish the baseline for existing sources automatically.
+Later syncs queue only newly discovered, eligible, pending shots with an offset timestamp between 30 minutes
+ago and 60 seconds ahead. This excludes older backfills, revisions, restores, deletions and maintenance profiles.
+Each channel receives up to three individual events per sync, newest first, plus one digest for any overflow. A queued
+shot is rechecked before sending. It is cancelled if it is rated, excluded, deleted, restored, maintenance,
+ineligible, or changed in time or telemetry. Rows also expire after two hours. Retries wait 1, 5 and 15 minutes
+after the first attempt. Redirects are not followed. Requests time out after five seconds.
+
+| Channel | Setting | Request |
+| --- | --- | --- |
+| Generic webhook | `QUALITY_LAB_NOTIFY_WEBHOOK_URL`, optional `QUALITY_LAB_NOTIFY_WEBHOOK_SECRET` (16+ characters) | `POST` JSON. With a secret, `X-Quality-Lab-Signature: sha256=` covers `timestamp.body`, with `X-Quality-Lab-Timestamp` and `X-Quality-Lab-Event-Id`. |
+| Home Assistant | `QUALITY_LAB_NOTIFY_HOME_ASSISTANT_URL`, for example `http://ha.lan:8123/api/webhook/<id>` | `POST` JSON. The webhook ID is the only secret. Home Assistant answers 200 for unknown IDs, so check the automation. |
+| Bark | `QUALITY_LAB_NOTIFY_BARK_KEY`, optional `QUALITY_LAB_NOTIFY_BARK_SERVER` (default `https://api.day.app`) | `GET {server}/{key}/{title}/{message}` with `group`, `level` and `url`. |
+
+The payload contains the event ID, type, creation time, source instance, shot ID, local time, profile name,
+measured dose and duration. Batch, grinder, dial, coffee and roaster are included only with
+`QUALITY_LAB_NOTIFY_INCLUDE_BEAN=true`. Ratings and notes are never sent. The JSON also carries `links.taste`
+and `links.report`. Both link to `QUALITY_LAB_UI_BASE_URL` with the source and shot ID in the URL fragment. The
+fragment is not sent to the proxy. The base must be HTTPS, except for a loopback address used for tests. Links
+are built at send time and are not stored. Without a base URL the messages contain the summary only.
+
+For delivery targets, HTTP is accepted only for loopback, private IP, `.local`, `.lan`, `.home.arpa` and single-label
+LAN names. HTTP exposes the webhook ID, Bark key and message in clear text on the network. Quality Lab stores
+a truncated SHA-256 fingerprint of each destination in SQLite. Removing or replacing a destination cancels its
+unsent events for the active source. Retries can deliver duplicates. Webhook and Home Assistant receivers can
+deduplicate by `event_id` in the JSON body. Bark receives a summary and an optional tasting link.
+
+`/health` reports `notifications.baseline_established`, enabled channels, outbox counts and the latest error or
+cancellation code for the active source. Delivery errors include `timeout`, `network`, `internal`, `bad_config`,
+`http_<status>` and `bark_rejected`.
 
 ## Next-shot adjustments
 
@@ -316,6 +369,13 @@ write in the destination directory. Omitting `--output` writes the export to std
 | `QUALITY_LAB_DB` | `quality_lab/data/quality_lab.sqlite3` | SQLite path. Compose uses `/data/quality_lab.sqlite3`. |
 | `QUALITY_LAB_HOST` | `127.0.0.1` | Python listener. The container listens on `0.0.0.0` internally. |
 | `QUALITY_LAB_PORT` | `8787` | Python listener port. Compose maps 8787 to the local host. |
+| `QUALITY_LAB_UI_BASE_URL` | Unset | Trusted HTTPS base of the reverse-proxied workspace, for example `https://decaid.example/quality/`. Used only for notification links, never derived from requests. |
+| `QUALITY_LAB_NOTIFY_WEBHOOK_URL` | Unset | Enables the generic webhook. Empty means off. |
+| `QUALITY_LAB_NOTIFY_WEBHOOK_SECRET` | Unset | HMAC secret for the webhook, at least 16 characters. |
+| `QUALITY_LAB_NOTIFY_HOME_ASSISTANT_URL` | Unset | Enables the Home Assistant webhook. |
+| `QUALITY_LAB_NOTIFY_BARK_KEY` | Unset | Enables Bark. Letters, digits, `_` and `-` only. |
+| `QUALITY_LAB_NOTIFY_BARK_SERVER` | `https://api.day.app` | Bark server, HTTPS or a local network address. |
+| `QUALITY_LAB_NOTIFY_INCLUDE_BEAN` | `false` | Add batch, grinder, dial, coffee and roaster to notifications. |
 
 For hourly reconciliation set `QUALITY_LAB_SYNC_INTERVAL_SECONDS=3600` alongside the base URL or
 discovery subnet before starting the service. Check `/health` for `last_sync.status` and the
@@ -359,6 +419,7 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/api/v1/history` | Filtered, paginated shot summaries and review counts |
 | GET | `/api/v1/diagnostics` | History counts and timestamped findings, attention first |
 | GET | `/api/v1/tastings` | Eligible unrated shots with recorded and manual weights, newest first |
+| GET | `/api/v1/learning` | Per-profile rating gate progress for the next shot and the reference shot, tuning conditions and data gaps |
 | GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
 | GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups and active bean |
 | GET, POST | `/api/v1/batches` | List operations or apply a previewed operation |
@@ -388,7 +449,7 @@ sync returns 200 with `status` set to `partial` and per-shot errors.
 
 Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
 bound to loopback. Source credentials are supplied to the Python client through its environment.
-The first launch upgrades v1–v3 to schema v4 and indexes existing revisions in one transaction.
+The first launch upgrades v1–v4 to schema v5 and indexes existing revisions in one transaction. Schema v5 adds the notification baseline and outbox. Each existing source receives a baseline at upgrade, so its history is not notified.
 Back up the SQLite database before upgrading. To return to a previous release, restore its
 backup and matching image. Review responses now include `diagnostics`, `bean` and `golden_match`.
 

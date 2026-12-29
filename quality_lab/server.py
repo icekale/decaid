@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, batches, beans, diagnostics, experiments, golden, overview, reviews, similar
+from . import __version__, batches, beans, diagnostics, experiments, golden, learning, notify, overview, reviews, similar
 from .canonical import strict_json_loads
 
 from .client import DecaidClient, DecaidClientError
@@ -35,6 +35,7 @@ from .time_utils import utc_now_iso
 
 LOGGER = logging.getLogger("quality_lab.server")
 REDISCOVERY_DELAY_SECONDS = 60
+NOTIFY_INTERVAL_SECONDS = 5
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 UI = Path(__file__).with_name("ui")
@@ -54,6 +55,8 @@ ASSETS = {
     "/ui/findings.js": ("findings.js", "text/javascript"),
     "/ui/chart.js": ("chart.js", "text/javascript"),
     "/ui/stats.js": ("stats.js", "text/javascript"),
+    "/ui/learning.js": ("learning.js", "text/javascript"),
+    "/ui/deeplink.js": ("deeplink.js", "text/javascript"),
 }
 
 
@@ -229,7 +232,8 @@ class QualityLabHandler(BaseHTTPRequestHandler):
                    "/api/v1/experiments": experiments.history,
                    "/api/v1/overview": lambda db, source: overview.overview(db, source, self.config.timezone),
                    "/api/v1/diagnostics": diagnostics.analyze, "/api/v1/beans": beans.book,
-                   "/api/v1/tastings": beans.tastings}
+                   "/api/v1/tastings": beans.tastings,
+                   "/api/v1/learning": learning.summary}
         if path in readers:
             with closing(connect(self.config.db_path, self.config.timezone)) as db, db:
                 db.execute("BEGIN")
@@ -447,6 +451,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             schema_version = int(row[0]) if row is not None else None
             connection.execute("SELECT 1").fetchone()
             last_sync = get_sync_state(connection, source)
+            notifications = notify.health(connection, source, self.config.notify_destinations)
         except Exception as exc:
             raise ApiError(
                 503,
@@ -469,6 +474,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
                 "sync_configured": bool(self.config.base_url or self.config.discovery_subnets),
                 "discovery": self.server.discovery_payload(),
                 "incremental_sync": self.server.incremental_status,
+                "notifications": notifications,
             },
         )
 
@@ -617,7 +623,8 @@ class QualityLabHandler(BaseHTTPRequestHandler):
 def _run_sync(config: Config, url: str, source: str, confirm_deletions: str | None = None) -> dict[str, Any]:
     client = DecaidClient(url, config.api_token if config.base_url else None)
     with closing(connect(config.db_path, config.timezone)) as connection:
-        return perform_sync(connection, client, source, confirm_deletions=confirm_deletions)
+        return perform_sync(connection, client, source, confirm_deletions=confirm_deletions,
+                            destinations=config.notify_destinations)
 
 
 class QualityLabHTTPServer(ThreadingHTTPServer):
@@ -665,18 +672,35 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
         if scheduled and (self.config.base_url or self.config.discovery_subnets):
             worker = threading.Thread(target=self._periodic_sync, daemon=True)
             worker.start()
+        notifier = threading.Thread(target=self._notify_loop, daemon=True)
+        notifier.start()
         try:
             super().serve_forever(poll_interval)
         finally:
             self._stop_sync.set()
-            if worker is not None:
-                worker.join(timeout=1)
+            for thread in (worker, notifier):
+                if thread is not None:
+                    thread.join(timeout=1)
+
+    def _notify_loop(self) -> None:
+        while not self._stop_sync.is_set():
+            try:
+                with closing(connect(self.config.db_path, self.config.timezone)) as db:
+                    notify.drain(db, source=self.active_source_id, destinations=self.config.notify_destinations,
+                                 ui_base_url=self.config.ui_base_url,
+                                 zone=self.config.timezone, include_bean=self.config.notify_include_bean,
+                                 now=utc_now_iso())
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                LOGGER.warning("notification delivery failed: %s", type(exc).__name__)
+            if not self.config.notify_destinations:
+                return
+            self._stop_sync.wait(NOTIFY_INTERVAL_SECONDS)
 
     def _poll_shots(self, url: str, source: str) -> None:
         if self._incremental is None or self._incremental.source != source:
             token = self.config.api_token if self.config.base_url else None
             client = DecaidClient(url, token, max_retries=0)
-            self._incremental = IncrementalSync(client, source)
+            self._incremental = IncrementalSync(client, source, self.config.notify_destinations)
         with closing(connect(self.config.db_path, self.config.timezone)) as db:
             result = self._incremental.poll(db)
         checked = utc_now_iso()
