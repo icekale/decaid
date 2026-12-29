@@ -6,6 +6,7 @@ import { answer } from './assistant.js';
 import { createLab, describe, showDiagnostics, statuses as diagnosticStatuses } from './lab.js';
 import { createWorkspace } from './workspace.js';
 import { parseDeepLink } from './deeplink.js';
+import { createCoach } from './coach.js';
 import { satisfaction, palate, nextActions, preferences, preferenceFields, previousLabel, matchesPrevious, stalePreference, staleLabel,
   mergeFeedback, tastingLabel, setupButton, discardStaleSetup, comparisonKeys } from './feedback.js';
 
@@ -232,6 +233,7 @@ function drawWorkspace(expected) {
   for (const button of $('#workspace').children) button.setAttribute('aria-pressed', button.dataset.mode === mode);
   $('#shotReport').hidden = mode !== 'report';
   if (mode === 'report') report.draw(view);
+  coach.draw(view, mode);
   $('#stats').hidden = mode !== 'stats';
   $('#prediction').hidden = mode !== 'predict';
   $('#advice').hidden = mode !== 'adjust';
@@ -271,7 +273,15 @@ function drawWorkspace(expected) {
   }
 }
 
-function clearChat() {
+function chatBusy(value) {
+  $('#question').disabled = $('#ask button').disabled = value;
+  for (const button of $('#prompts').children) button.disabled = value;
+}
+
+function clearChat(keepMode = false) {
+  coach.chat.clear();
+  if (!keepMode) $('#cloudChat').checked = false;
+  chatBusy(false);
   lastTopic = null;
   $('#question').value = '';
   $('#conversation').replaceChildren();
@@ -285,32 +295,60 @@ function showEvidence(reply) {
     $('#rating').focus();
     return;
   }
-  if (reply.id) openComparison(reply.id);
+  if (reply.source === 'beans') return $('#goBeans').click();
+  if (['sessions', 'trials'].includes(reply.source)) return $('[data-page=' + reply.source + ']').click();
+  if (reply.id) openComparison(reply.id, reply.expected);
   else {
     mode = reply.source;
+    if (mode === 'report') report.select(reply.section || 'summary');
     drawWorkspace();
   }
   $('#workspace [aria-pressed=true]').focus();
+  if (reply.interval) focusInterval(reply.interval);
+  if (mode === 'report') $('#reportBody').scrollIntoView({ block: 'start' });
 }
 
-function ask(question) {
-  const reply = answer(view, question || '这杯怎么样', lastTopic);
-  lastTopic = reply.topic;
+async function ask(question) {
+  if (coach.chat.busy()) return;
   const log = $('#conversation');
   const turn = element('div');
   if (question) {
     turn.append(element('p', question, 'question'));
     $('#resetChat').hidden = false;
   }
-  turn.append(element('p', reply.text));
+  log.append(turn);
+  if (log.childElementCount > 20) log.firstElementChild.remove();
+  if (question && $('#cloudChat').checked) {
+    const pending = element('p', '正在请求云端 AI…');
+    turn.append(pending);
+    log.scrollTop = log.scrollHeight;
+    chatBusy(true);
+    try {
+      const response = await coach.ask(view, question);
+      if (!response || !turn.isConnected) return;
+      pending.replaceWith(element('small', '云端 AI · ' + response.model));
+      turn.append(element('p', response.answer.text), coach.evidence(response.answer));
+      log.scrollTop = log.scrollHeight;
+      return;
+    } catch (error) {
+      if (!turn.isConnected) return;
+      pending.textContent = error.message + ' 已切回本地分析。';
+      $('#cloudChat').checked = false;
+      coach.chat.clear();
+      coach.privacy(view);
+    } finally {
+      if (turn.isConnected) chatBusy(false);
+    }
+  }
+  const reply = answer(view, question || '这杯怎么样', lastTopic);
+  lastTopic = reply.topic;
+  turn.append(element('small', '本地分析'), element('p', reply.text));
   const labels = { adjust: '查看调参依据', detail: '查看萃取详情', stats: '查看统计与基线',
     editor: '打开本地标注', predict: '查看评分预测', compare: '对比参考杯' };
   const source = element('button', labels[reply.source], 'link');
   source.append($('#next svg').cloneNode(true));
   source.onclick = () => showEvidence(reply);
   turn.append(source);
-  log.append(turn);
-  if (log.childElementCount > 20) log.firstElementChild.remove();
   log.scrollTop = log.scrollHeight;
   const prompts = $('#prompts');
   prompts.replaceChildren();
@@ -341,8 +379,9 @@ $('#ask').onsubmit = event => {
   input.value = '';
   input.focus();
 };
-$('#resetChat').onclick = () => {
-  clearChat();
+$('#resetChat').onclick = $('#cloudChat').onchange = () => {
+  clearChat(true);
+  coach.privacy(view);
   ask();
 };
 
@@ -773,10 +812,13 @@ async function load(position, params, preferId, expectedSource) {
   const detail = selected ? await request(detailUrl(selected.source_shot_id)) : null;
   if (detail && detail.source_instance !== result.source_instance) throw new Error('来源已变更，请刷新。');
   if (expectedSource && (detail.source_shot_id !== preferId || detail.soft_deleted_at)) throw new Error('该杯已更新，请刷新。');
-  if (result.source_instance !== page?.source_instance || pinnedId === detail?.source_shot_id) pinnedId = null;
+  const sourceChanged = result.source_instance !== page?.source_instance;
+  if (sourceChanged || pinnedId === detail?.source_shot_id) pinnedId = null;
   clearChat();
   view = detail;
   page = result;
+  if (sourceChanged) await coach.settings();
+  if (!view) coach.draw(null, mode);
   query = params;
   dirty = false;
   for (const button of document.querySelectorAll('.labTools button')) button.disabled = false;
@@ -1057,6 +1099,10 @@ const hub = createWorkspace({ request, reviewUrl, element, notify, ready, source
 const report = createReport({ $, element, request, openComparison, reviewUrl, describe, statuses: diagnosticStatuses, evidence(event, channels) {
   $('[data-mode=detail]').click();
   focusInterval(event, channels);
+} });
+const coach = createCoach({ $, request, element, showEvidence, onChange() {
+  clearChat();
+  if (view && !busy && ['report', 'assistant'].includes(mode)) drawWorkspace();
 } });
 $('#reportTrial').onclick = () => $('#startTrial').click();
 $('#reportTaste').onclick = () => $('#taste').click();

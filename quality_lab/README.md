@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.18.0)
+# Decaid Quality Lab (0.19.0)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -277,9 +277,57 @@ frequency weights and cosine similarity to select a question type. It supports a
 set of Chinese questions. Unfamiliar wording may need rephrasing. It formats answers
 from the selected review snapshot. The highest-rated reference comes from the active
 baseline window. Prediction and adjustment use their own eligibility rules. The assistant
-keeps up to 20 turns in tab memory. Questions stay in the browser. The package runs
-without a remote model, API key, inference server or access to machine controls.
+keeps up to 20 turns in tab memory. Questions stay in the browser until you choose cloud
+follow-ups for the selected shot.
 See the [assistant design](../doc/plans/archive/quality-lab-phase-5/design.md).
+
+### Cloud AI coach
+
+Cloud analysis and automatic reports start off. To enable the coach for one Decaid source,
+use a provider with an OpenAI-compatible HTTPS Chat Completions API. The model must support
+`max_tokens` and `response_format` with `type=json_object`. Follow-ups also use `tools`.
+
+1. Set `QUALITY_LAB_AI_API_KEY` in the server environment. The default
+   `QUALITY_LAB_AI_BASE_URL` is `https://api.openai.com/v1`. For another provider, use its
+   HTTPS base URL through the API version. The server appends `/chat/completions` and sends
+   the key as a bearer token. The key stays in the server environment.
+2. Recreate the container after changing either value. From the repository root, run
+   `docker compose -f quality_lab/docker-compose.yml up -d --build --wait` with your usual
+   source and sync settings. For a Python installation, restart the service.
+3. Open **AI 设置** and check the provider host and source. Select **为当前来源启用云端 AI**,
+   enter the provider's model ID, set a daily limit and choose **保存设置**. Select **测试连接**
+   to test a synthetic JSON question. Generate a report and ask a follow-up to check the
+   model's evidence format and tool support. Changing the base URL requires renewed consent.
+
+Opening **萃取报告** checks the local cache. Choose **生成解读** on an eligible saved shot
+to request observations, possible causes, a next step and a tasting question in Chinese.
+Quality Lab sends selected measurements, ratings, analysis states, anomaly intervals and
+historical statistics, including available metrics for the previous shot in the same session.
+Raw curves, coffee and profile names, batch and shot IDs and free-form notes stay local.
+Each section links to the local evidence. The server checks references and fills measurement
+placeholders from the saved data. Check the interpretation against the chart and your tasting.
+Changes to the source revision, saved review, input evidence, model, endpoint or prompt
+invalidate reuse of a report.
+
+**同步新萃取后自动生成解读** uses the same data and cache. After the first successful sync,
+the worker considers newly discovered shots extracted since opt-in, with a UTC offset and
+first seen within 30 minutes of extraction. Initial imports, updates and restored shots skip
+automatic analysis. Saving settings clears that source's queue. Use **生成解读** to retry a
+failed report. Sync runs independently of the provider.
+
+In **萃取助手**, select **使用云端 AI 追问** to send the current metrics, your question as typed
+and up to four recent successful cloud exchanges. The model may request summaries of the
+previous shot, baseline, drift, bean history, golden shot, similar shots, preferences or
+experiments. Preference queries can include saved satisfaction, willingness to repeat and
+the current comparison with the previous shot. Each question allows four read-only tool
+queries and up to three provider requests. Clearing the conversation or switching shots
+discards the context. On failure the browser answers the same question with local rules.
+
+**AI 设置** shows today's request count and the total tokens reported by the provider.
+All sources in this database share a daily count in `QUALITY_LAB_TIMEZONE`. Each request
+checks the active source's limit (default 30, range 1–1000). Connection tests, failed attempts
+and follow-up calls after tool use each consume one request. Cache hits are free.
+See the [Phase 10 design](../doc/plans/archive/quality-lab-phase-10/design.md).
 
 ## Diagnostics, tasting and golden shots
 
@@ -429,6 +477,8 @@ write in the destination directory. Omitting `--output` writes the export to std
 | `QUALITY_LAB_NOTIFY_BARK_KEY` | Unset | Enables Bark. Letters, digits, `_` and `-` only. |
 | `QUALITY_LAB_NOTIFY_BARK_SERVER` | `https://api.day.app` | Bark server, HTTPS or a local network address. |
 | `QUALITY_LAB_NOTIFY_INCLUDE_BEAN` | `false` | Add batch, grinder, dial, coffee and roaster to notifications. |
+| `QUALITY_LAB_AI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible HTTPS API base. |
+| `QUALITY_LAB_AI_API_KEY` | Unset | Server-only API key. Empty keeps cloud AI unavailable. |
 
 For hourly reconciliation set `QUALITY_LAB_SYNC_INTERVAL_SECONDS=3600` alongside the base URL or
 discovery subnet before starting the service. Check `/health` for `last_sync.status` and the
@@ -475,6 +525,12 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/api/v1/learning` | Per-profile rating gate progress for the next shot and the reference shot, tuning conditions and data gaps |
 | GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
 | GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups, sessions and active bean |
+| GET | `/api/v1/ai/settings` | Current source, version, provider host, configuration status, model, options and daily usage |
+| POST | `/api/v1/ai/settings` | Save the source's consent, model and limits and return the updated settings |
+| POST | `/api/v1/ai/test` | Send a synthetic JSON question and return settings with updated usage |
+| POST | `/api/v1/ai/cached` | Look up a local report or return its pending state |
+| POST | `/api/v1/ai/report` | Read or generate a report with evidence for each section |
+| POST | `/api/v1/ai/chat` | Answer one question with evidence and the names of tools used |
 | POST | `/api/v1/sessions` | Set the grouping gap, change a boundary or select a session batch |
 | GET, POST | `/api/v1/batches` | List operations or apply a previewed operation |
 | POST | `/api/v1/batches/preview` | Check shot identities and return eligible IDs, skipped reasons and token |
@@ -499,13 +555,31 @@ JSON errors have `error.code`, `error.message` and optional `error.details`. A b
 409, missing source configuration returns 400, and a failed ID listing returns 502. A partial
 sync returns 200 with `status` set to `partial` and per-shot errors.
 
+### AI requests
+
+Read settings for `source_instance`, `version`, `provider`, `provider_hash`, `configured`, `enabled`,
+`automatic`, `model`, `daily_limit`, `calls` and `tokens`. To save, POST the returned `source_instance`,
+`version` and `provider_hash` together with booleans `enabled` and `automatic`, a `model` ID (up to 128
+characters) and integer `daily_limit`. Reload settings after a provider change (409). Enabling
+AI requires the server key and a model ID. Automatic reports require
+AI to be enabled. Send `source_instance` and the returned `version` as `ai_version` to test.
+
+For `cached`, `report` and `chat`, include `ai_version` and the review's `source_instance`,
+`source_shot_id`, `current_revision_id` and `version`. Optional `window` (10, 30 or 100) and
+`accepted_only` (boolean) default to 30 and false. For `chat` also send `question` (1–240
+characters) and `history` (up to four objects containing `question` and `answer`, answers
+up to 1000 characters). Start with an empty array. Use the latest settings and review after
+a version conflict (409). A depleted daily limit returns 429. Connection failures and
+invalid provider replies return 502.
+
 ## Local reviews
 
 Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
 bound to loopback. Source credentials are supplied to the Python client through its environment.
-The first launch upgrades v1–v5 to schema v6 and indexes existing revisions in one transaction.
-Schema v6 adds local session settings, revision boundaries and batch selections. Existing
-reviews and notification baselines carry over. Older sources receive a baseline at upgrade.
+The first launch upgrades v1–v6 to schema v7 and indexes existing revisions in one transaction.
+Schema v7 adds source-specific AI settings, daily usage, a report cache and a queue for new
+shots. Cloud features start disabled. Existing reviews, session settings, batch selections and
+notification baselines carry over. Older sources receive a baseline at upgrade.
 Back up the SQLite database before upgrading. To return to a previous release, restore its
 backup and matching image. Review responses now include `diagnostics`, `bean` and `golden_match`.
 

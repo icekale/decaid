@@ -12,7 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, batches, beans, diagnostics, experiments, golden, learning, notify, overview, reviews, sessions, similar
+from . import (__version__, batches, beans, coach, diagnostics, experiments, golden, learning, llm, notify,
+               overview, reviews, sessions, similar)
 from .canonical import strict_json_loads
 
 from .client import DecaidClient, DecaidClientError
@@ -44,6 +45,7 @@ ASSETS = {
     "/ui/style.css": ("style.css", "text/css"),
     "/ui/app.js": ("app.js", "text/javascript"),
     "/ui/report.js": ("report.js", "text/javascript"),
+    "/ui/coach.js": ("coach.js", "text/javascript"),
     "/ui/lab.js": ("lab.js", "text/javascript"),
     "/ui/overview.js": ("overview.js", "text/javascript"),
     "/ui/workspace.js": ("workspace.js", "text/javascript"),
@@ -224,6 +226,10 @@ class QualityLabHandler(BaseHTTPRequestHandler):
                 raise ApiError(403, "invalid_origin", "same-origin requests only")
 
     def _handle_get(self, path: str, query: dict[str, list[str]]) -> None:
+        if path == "/api/v1/ai/settings":
+            with closing(connect(self.config.db_path, self.config.timezone)) as db:
+                self._send_json(200, llm.settings(db, self.config, self.source_id))
+            return
         if path in ASSETS:
             filename, mime = ASSETS[path]
             self._send_bytes(200, (UI / filename).read_bytes(), mime + "; charset=utf-8")
@@ -301,6 +307,9 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         raise ApiError(404, "not_found", "route not found")
 
     def _handle_post(self, path: str, query: dict[str, list[str]]) -> None:
+        if path.startswith("/api/v1/ai/"):
+            self._ai(path.removeprefix("/api/v1/ai/"))
+            return
         operations = {"/api/v1/batches/preview": batches.preview, "/api/v1/batches": batches.apply,
                       "/api/v1/experiments": experiments.save, "/api/v1/sessions": sessions.save,
                       "/api/v1/batches/undo": batches.undo}
@@ -349,6 +358,29 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ApiError(400, "invalid_parameter", str(exc)) from None
         self._send_json(200, page)
+
+    def _ai(self, action: str) -> None:
+        operations = {"settings": llm.save, "test": llm.test_connection, "chat": coach.chat,
+                      "report": coach.report, "cached": coach.report}
+        if action not in operations:
+            raise ApiError(404, "not_found", "unknown AI operation")
+        try:
+            payload = self._read_review()
+            if not isinstance(payload, dict):
+                raise llm.invalid()
+            with closing(connect(self.config.db_path, self.config.timezone)) as db:
+                db.execute("PRAGMA busy_timeout=1500")
+                options = {"cached_only": True} if action == "cached" else {}
+                result = operations[action](db, self.config, self.source_id, payload, **options)
+        except llm.Error as exc:
+            raise ApiError(exc.status, exc.code, str(exc)) from None
+        except ValueError:
+            raise ApiError(400, "invalid_ai_request", "请检查 AI 请求格式。") from None
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise ApiError(409, "database_busy", "database is busy") from None
+            raise
+        self._send_json(200, result)
 
     def _read_review(self) -> Any:
         if self.headers.get_content_type() != "application/json":
@@ -677,13 +709,29 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
             worker.start()
         notifier = threading.Thread(target=self._notify_loop, daemon=True)
         notifier.start()
+        analyst = None
+        if self.config.ai_api_key:
+            analyst = threading.Thread(target=self._ai_loop, daemon=True)
+            analyst.start()
         try:
             super().serve_forever(poll_interval)
         finally:
             self._stop_sync.set()
-            for thread in (worker, notifier):
+            for thread in (worker, notifier, analyst):
                 if thread is not None:
                     thread.join(timeout=1)
+
+    def _ai_loop(self) -> None:
+        while not self._stop_sync.is_set():
+            try:
+                with closing(connect(self.config.db_path, self.config.timezone)) as db:
+                    if coach.drain(db, self.config, self.active_source_id):
+                        continue
+            except llm.Error as exc:
+                LOGGER.warning("automatic analysis failed: %s", exc.code)
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                LOGGER.warning("automatic analysis failed: %s", type(exc).__name__)
+            self._stop_sync.wait(5)
 
     def _notify_loop(self) -> None:
         while not self._stop_sync.is_set():

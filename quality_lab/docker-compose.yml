@@ -1,7 +1,7 @@
 services:
   quality-lab:
     build: .
-    image: decaid-quality-lab:0.18.0
+    image: decaid-quality-lab:0.19.0
     restart: unless-stopped
     ports:
       - "127.0.0.1:8787:8787"
@@ -10,6 +10,8 @@ services:
       QUALITY_LAB_SOURCE_ID: ${QUALITY_LAB_SOURCE_ID:-decaid-local}
       DECAID_BASE_URL: ${DECAID_BASE_URL:-}
       DECAID_API_TOKEN: ${DECAID_API_TOKEN:-}
+      QUALITY_LAB_AI_BASE_URL: ${QUALITY_LAB_AI_BASE_URL:-https://api.openai.com/v1}
+      QUALITY_LAB_AI_API_KEY: ${QUALITY_LAB_AI_API_KEY:-}
       QUALITY_LAB_DB: /data/quality_lab.sqlite3
       QUALITY_LAB_PORT: "8787"
       QUALITY_LAB_SYNC_INTERVAL_SECONDS: ${QUALITY_LAB_SYNC_INTERVAL_SECONDS:-0}

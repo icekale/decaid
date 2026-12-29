@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .notify import (BARK_DEFAULT_SERVER, MIN_SECRET_LENGTH, Destination, validate_notify_url,
@@ -37,6 +38,8 @@ class Config:
     ui_base_url: str | None = field(default=None, repr=False)
     notify_destinations: tuple[Destination, ...] = field(default=(), repr=False)
     notify_include_bean: bool = False
+    ai_base_url: str = field(default="https://api.openai.com/v1", repr=False)
+    ai_api_key: str | None = field(default=None, repr=False)
 
 
 def validate_api_token(token: str | None) -> str | None:
@@ -186,7 +189,21 @@ def load_config(
     except (ValueError, ZoneInfoNotFoundError) as exc:
         raise ConfigError("Check the IANA name in QUALITY_LAB_TIMEZONE and install tzdata if missing") from exc
 
+    ai_url = (_optional(env, "QUALITY_LAB_AI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+    try:
+        parsed = urlsplit(ai_url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or parsed.port == 0 or re.search(r"[^!-~]|[?#\\]", ai_url)):
+            raise ValueError
+    except ValueError:
+        raise ConfigError("QUALITY_LAB_AI_BASE_URL must be an HTTPS base URL without credentials, query or fragment") from None
+    ai_key = _optional(env, "QUALITY_LAB_AI_API_KEY")
+    if ai_key and not re.fullmatch(r"[!-~]+", ai_key):
+        raise ConfigError("QUALITY_LAB_AI_API_KEY must contain printable ASCII without spaces")
+
     return Config(
+        ai_base_url=ai_url,
+        ai_api_key=ai_key,
         timezone=timezone,
         source_id=source_id,
         db_path=Path(resolved_db).expanduser(),
