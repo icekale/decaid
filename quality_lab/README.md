@@ -337,6 +337,32 @@ Compose publishes only `127.0.0.1:8787`. The service runs as UID 10001 and keeps
 named volume `quality_lab_data` across container replacement and `down`. The API provides access
 to the complete shot records, including annotations, with no built-in authentication or TLS.
 
+### Optional private access with Tailscale
+
+The default Compose setup works without Tailscale. For remote access, start Quality Lab as
+above and sign in to Tailscale on the Linux Docker host. Enable MagicDNS and HTTPS on the
+tailnet and allow your client devices to reach this host on TCP 9443. The host needs Docker
+Compose v2, Bash, curl, jq, flock and permission to run Tailscale Serve.
+
+From the repository root, run:
+
+```bash
+bash quality_lab/tailscale.sh on
+bash quality_lab/tailscale.sh status
+```
+
+On first use, choose a separate password for `qualitylab`. On a connected device, open the
+printed URL (`https://<node>.<tailnet>.ts.net:9443/`) and sign in. Anyone with access and
+this password can read and edit the workspace. Set `QUALITY_LAB_UI_BASE_URL` to this URL
+if you want notification links to open over Tailscale.
+
+Serve forwards private HTTPS traffic to a Caddy proxy bound to `127.0.0.1:19443`. The
+script checks that login is required before enabling Serve. It leaves other Serve routes
+alone and refuses a conflicting port. Run `bash quality_lab/tailscale.sh off` before
+`docker compose down` or whenever you want to stop remote access. This removes the route
+and proxy. The bcrypt password hash stays in `quality_lab/tailscale.users` for next time.
+To reset the password, delete that file while access is off and run `on` again.
+
 ## Run with Python
 
 Run from the repository root. A local Decaid process normally listens on port 8080.

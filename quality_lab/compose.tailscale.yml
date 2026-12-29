@@ -1,0 +1,16 @@
+services:
+  tailscale-proxy:
+    image: caddy:2.10.2
+    restart: unless-stopped
+    environment:
+      QL_TS_HOST: ${QL_TS_HOST:-disabled.invalid}
+    ports:
+      - "127.0.0.1:19443:19443"
+    volumes:
+      - ./tailscale.Caddyfile:/etc/caddy/Caddyfile:ro
+      - type: bind
+        source: ./tailscale.users
+        target: /etc/caddy/tailscale.users
+        read_only: true
+        bind:
+          create_host_path: false
