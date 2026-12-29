@@ -1,0 +1,27 @@
+{
+	admin off
+	auto_https off
+}
+
+http://{$QL_TS_HOST}:19443 {
+	@foreign {
+		header Origin *
+		not header Origin https://{$QL_TS_HOST}:9443
+	}
+	route {
+		respond @foreign 403
+		basic_auth {
+			import /etc/caddy/tailscale.users
+		}
+		reverse_proxy quality-lab:8787 {
+			header_up -Authorization
+			header_up -Tailscale-*
+			header_up Host 127.0.0.1:8787
+			header_up Origin http://127.0.0.1:8787
+		}
+	}
+}
+
+http://:19443 {
+	respond 403
+}
