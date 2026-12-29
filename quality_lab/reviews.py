@@ -5,7 +5,7 @@ import sqlite3
 from datetime import date
 from typing import Any
 
-from . import advice, diagnostics
+from . import advice, diagnostics, sessions
 from .canonical import canonical_json, sha256_hex
 from .profiles import display_name
 from .rules import evaluate
@@ -64,14 +64,18 @@ CONTEXT_FIELDS = (
 )
 SENSORY = ("sweetness", "acidity", "bitterness", "body", "balance", "finish")
 TAGS = {
-    "palate": ("sour", "bitter", "thin", "dry", "balanced"),
+    "palate": ("sour", "bitter", "thin", "dry", "sweet", "balanced", "rich"),
     "flavors": ("citrus", "berry", "stone_fruit", "floral", "caramel", "chocolate", "nut", "spice", "fermented", "roasted"),
     "observations": ("spray", "channeling", "uneven", "fast", "slow", "blonding", "stalled"),
     "issues": ("sensor", "timing", "scale", "profile", "interrupted", "other"),
 }
 MEASUREMENTS = {"dose_g": 1000, "yield_g": 10000, "tds": 100, "ey": 100}
 SETUP_FIELDS = ("coffee_batch", "grinder", "grind_setting")
-LABEL_FIELDS = ("rating", "repeat", *SENSORY, *TAGS, *MEASUREMENTS, "note", *SETUP_FIELDS, "golden")
+FEEDBACK = {"satisfaction": ("unhappy", "fair", "happy", "excellent"),
+            "next_action": ("keep", "finer", "coarser", "later"),
+            "preference": ("previous", "same", "current", "unsure")}
+ANCHOR = ("previous_shot_id", "previous_revision_id")
+LABEL_FIELDS = ("rating", "repeat", *SENSORY, *TAGS, *MEASUREMENTS, "note", *SETUP_FIELDS, "golden", *FEEDBACK, *ANCHOR)
 
 
 def index_revision(db: sqlite3.Connection, revision_id: int, shot: dict, features: dict) -> None:
@@ -144,7 +148,7 @@ def history(db: sqlite3.Connection, source: str, filters: dict[str, str],
     if filters.get("quality") == "golden":
         where.append("eligible AND golden = 1")
     if filters.get("quality") == "tasting":
-        where.append("eligible AND rating IS NULL")
+        where.append("eligible AND rating IS NULL AND json_extract(review_json, '$.satisfaction') IS NULL")
     if filters.get("quality") == "incomplete":
         where.append("complete = 0")
     clause = " FROM lab_shots WHERE " + " AND ".join(where)
@@ -164,7 +168,8 @@ def history(db: sqlite3.Connection, source: str, filters: dict[str, str],
     rows = db.execute(
         """SELECT source_shot_id, shot_timestamp, profile_title, soft_deleted_at,
                   coffee, roaster, grinder, setting, duration_seconds, consistency, complete,
-                  actual_dose_weight, actual_yield, state, rating, pressure_mae, flow_mae, lot, golden, bean_name
+                  actual_dose_weight, actual_yield, state, rating, pressure_mae, flow_mae, lot, golden, bean_name,
+                  json_extract(review_json, '$.satisfaction') AS satisfaction
            FROM lab_shots
            WHERE """ + " AND ".join(where) + f" ORDER BY {order}, source_shot_id LIMIT ? OFFSET ?",
         (*args, limit + 1, offset),
@@ -210,6 +215,15 @@ def validate(review: Any) -> None:
         raise ValueError("pending records can only carry setup fields")
     if review.keys() - {"state", *LABEL_FIELDS}:
         raise ValueError("unknown review field")
+    for key, choices in FEEDBACK.items():
+        if key in review and review[key] not in choices:
+            raise ValueError(f"invalid {key}")
+    if "preference" in review:
+        if (not isinstance(review.get("previous_shot_id"), str) or not review["previous_shot_id"]
+                or type(review.get("previous_revision_id")) is not int or review["previous_revision_id"] <= 0):
+            raise ValueError("invalid previous shot")
+    elif any(key in review for key in ANCHOR):
+        raise ValueError("unexpected previous shot")
     for key in SETUP_FIELDS:
         if key in review:
             value = review[key]
@@ -242,8 +256,10 @@ class ReviewConflict(Exception):
 
 def save(db: sqlite3.Connection, source: str, shot_id: str, payload: Any) -> dict:
     required = {"source_instance", "expected_version", "base_revision_id", "review"}
-    if not isinstance(payload, dict) or payload.keys() != required:
+    if not isinstance(payload, dict) or payload.keys() - {"setup_token"} != required:
         raise ValueError("invalid review request")
+    if "setup_token" in payload and not isinstance(payload["setup_token"], str):
+        raise ValueError("invalid session setup")
     if payload["source_instance"] != source:
         raise ValueError("incorrect source instance")
     for key in ("expected_version", "base_revision_id"):
@@ -258,15 +274,26 @@ def save(db: sqlite3.Connection, source: str, shot_id: str, payload: Any) -> dic
     with db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            """SELECT version, current_revision_id FROM current_reviews
+            """SELECT version, current_revision_id, review_json FROM current_reviews
                WHERE source_instance = ? AND source_shot_id = ? AND soft_deleted_at IS NULL""",
             (source, shot_id),
         ).fetchone()
         if row is None:
             raise KeyError(shot_id)
-        version, revision = row
+        version, revision, saved = row
         if version != payload["expected_version"] or revision != payload["base_revision_id"]:
             raise ReviewConflict
+        previous = json.loads(saved or "{}")
+        compare = review and "preference" in review and any(
+            review[k] != previous.get(k) for k in ("preference", *ANCHOR))
+        if compare and (review["state"] != "accepted" or review.get("issues")):
+            raise ValueError("a new preference requires an accepted review without issues")
+        if compare or "setup_token" in payload:
+            session = sessions.detail(db, source, shot_id, previous)
+            if "setup_token" in payload and session.get("setup_token") != payload["setup_token"]:
+                raise ReviewConflict
+            if compare and not sessions.matches(session["previous"], review):
+                raise ReviewConflict
         append_event(db, source, shot_id, version + 1, revision, review)
         if review and review.get("golden"):
             eligible = db.execute("""SELECT 1 FROM lab_shots WHERE source_instance=? AND source_shot_id=?

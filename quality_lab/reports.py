@@ -31,6 +31,49 @@ def _setup(point: dict) -> tuple:
             point["dose_g"], point["dose_source"])
 
 
+def checkup(report: dict, diagnostic: dict, assessment: dict, features: dict) -> dict:
+    quality = assessment['data_completeness']
+    data = dict(complete=quality['complete'], coverage=quality['score'], frames=quality['frame_count'],
+                scale=assessment['flags']['scale_data_available'], scale_coverage=quality['scale_coverage_ratio'],
+                events=[])
+    if report['status'] == 'ineligible':
+        return {'data': data, 'consistency': {'status': 'ineligible'}}
+    metrics = report.get('metrics', {})
+
+    def comparison(key):
+        item = metrics.get(key, {})
+        count = item.get('samples', 0)
+        status = report['status']
+        if status == 'ready' and count < diagnostics.MINIMUM:
+            status = 'observation' if count >= OBSERVATIONS else 'collecting'
+        delta = item.get('delta') if status == 'ready' else None
+        return dict(status=status, samples=count, value=item.get('value'), delta=delta, events=[])
+
+    result = {'data': data, 'consistency': comparison('duration'), 'resistance': comparison('resistance')}
+    if result['resistance']['value'] is None and metrics:
+        result['resistance']['status'] = 'missing'
+    for key, channel in [('pressure', 'pressure'), ('flow', 'flow'), ('temperature', 'group_temperature')]:
+        series = features['series'][channel]
+        signal = comparison(key)
+        if signal['value'] is None:
+            signal['status'] = 'missing'
+        if key == 'temperature':
+            mae = metrics.get('temperature_mae', {}).get('value')
+        else:
+            mae = assessment['profile_adherence'][key]['mae']
+        result[key] = dict(signal, mae=mae, stddev=series['stddev'], coverage=series['coverage_ratio'])
+    for event in diagnostic['events']:
+        if report['status'] != 'ready' and 'samples' in event:
+            continue
+        name = event['kind'].split('_')[0]
+        if event['kind'] == 'low_flow':
+            name = 'flow'
+        elif name in ('scale', 'yield'):
+            name = 'data'
+        result.get(name, result['consistency'])['events'].append(event)
+    return result
+
+
 def _trend_metric(points: list[dict], key: str, controlled: bool) -> dict:
     samples = [(i, row[key]) for i, row in enumerate(points) if row[key] is not None]
     count = len(samples)
@@ -83,9 +126,10 @@ def analyze(db: sqlite3.Connection, source: str, revision: int, recipe_dose: flo
     row = db.execute(overview.REPORT_MEASUREMENTS + " AND s.current_revision_id=?", (*args, revision)).fetchone()
     if not row or not row["eligible"]:
         return {"status": "ineligible"}
-    if not row["shot_timestamp_utc"]:
-        return {"status": "unknown_time"}
     current = _point(row)
+    if not row["shot_timestamp_utc"]:
+        metrics = {key: {"value": current["values"][key]} for key in REPORT_METRICS}
+        return {"status": "unknown_time", "metrics": metrics, "segments": current["values"]["segments"]}
     prior = db.execute(overview.REPORT_MEASUREMENTS + """
         AND s.eligible AND s.recipe=? AND s.shot_timestamp_utc < ?
         ORDER BY s.shot_timestamp_utc DESC, s.source_shot_id DESC LIMIT ?""",

@@ -199,6 +199,7 @@ def tastings(db: sqlite3.Connection, source: str) -> dict:
                                 json_extract(review_json, '$.dose_g') AS manual_dose_g,
                                 json_extract(review_json, '$.yield_g') AS manual_yield_g FROM lab_shots
                          WHERE source_instance=? AND eligible AND rating IS NULL
+                           AND json_extract(review_json, '$.satisfaction') IS NULL
                          ORDER BY coalesce(shot_timestamp_utc,shot_timestamp) DESC,source_shot_id""", (source,))
     items = [dict(row, profile_display=display_name(row["profile_title"])) for row in rows]
     return {"source_instance": source, "items": items}

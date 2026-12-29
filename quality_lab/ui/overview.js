@@ -89,7 +89,7 @@ export function priorities(items) {
   const seen = new Set();
   const queue = [];
   for (const row of items) {
-    if (!row.eligible || row.rating != null) continue;
+    if (!row.eligible || row.rating != null || row.satisfaction) continue;
     const trial = key(row);
     const reasons = [];
     if (queue.length < 3 && row.day) reasons.push('近期萃取');

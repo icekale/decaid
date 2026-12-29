@@ -6,6 +6,8 @@ import { answer } from './assistant.js';
 import { createLab, describe, showDiagnostics, statuses as diagnosticStatuses } from './lab.js';
 import { createWorkspace } from './workspace.js';
 import { parseDeepLink } from './deeplink.js';
+import { satisfaction, palate, nextActions, preferences, preferenceFields, previousLabel, matchesPrevious, stalePreference, staleLabel,
+  mergeFeedback, tastingLabel, setupButton, discardStaleSetup, comparisonKeys } from './feedback.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#review');
@@ -18,12 +20,13 @@ const stops = new Map([
 const sensory = { sweetness: '甜感', acidity: '酸度', bitterness: '苦感', body: '醇厚度', balance: '平衡感', finish: '余韵' };
 const measures = { dose_g: '粉量 g', yield_g: '液重 g', tds: 'TDS %', ey: 'EY %' };
 const tags = {
-  palate: { sour: '偏酸', bitter: '偏苦', thin: '偏淡', dry: '涩感', balanced: '平衡' },
+  palate,
   flavors: { citrus: '柑橘', berry: '莓果', stone_fruit: '核果', floral: '花香', caramel: '焦糖', chocolate: '巧克力', nut: '坚果', spice: '香料', fermented: '发酵', roasted: '烘烤' },
   observations: { spray: '喷溅', channeling: '通道效应', uneven: '出液不均', fast: '过快', slow: '过慢', blonding: '泛白', stalled: '堵塞' },
   issues: { sensor: '传感器异常', timing: '采样中断', scale: '秤异常', profile: '偏离配方', interrupted: '萃取中断', other: '其他' },
 };
 let page, view, noticeTimer, searchTimer;
+let copiedSetup, oldPreference;
 let query = '';
 let busy = false;
 let filtersPending = false;
@@ -152,7 +155,7 @@ function drawList() {
     const bottom = element('div', null, 'bar');
     const weights = fmt(row.actual_dose_weight, 'g') + ' → ' + fmt(row.actual_yield, 'g');
     bottom.append(element('span', weights + '  ·  ' + fmt(row.duration_seconds, 's')));
-    if (row.rating != null) bottom.append(element('strong', row.rating + ' 分'));
+    if (tastingLabel(row)) bottom.append(element('strong', tastingLabel(row)));
     button.title = row.profile_title || '';
     const coffee = row.bean_name || row.coffee || row.lot;
     button.append(meta, element('b', (row.golden ? '黄金 · ' : '') + (coffee || row.profile_display || row.source_shot_id)),
@@ -550,6 +553,7 @@ function choices(parent, key, options, multi = false) {
       }
       button.setAttribute('aria-pressed', key === 'state' || !selected);
       if (key === 'rating') $('#rating').value = selected ? '' : value;
+      if (key === 'preference') clearOldPreference();
       if (key === 'state') allowSave(true);
       markDirty();
     };
@@ -557,7 +561,17 @@ function choices(parent, key, options, multi = false) {
   }
 }
 
+function clearOldPreference() {
+  oldPreference = undefined;
+  $('#oldPreference').hidden = true;
+  $('#previousChoice').hidden = !view.session.previous;
+}
+
 function buildEditor() {
+  choices($('#satisfaction'), 'satisfaction', satisfaction);
+  choices($('#nextAction'), 'next_action', nextActions);
+  choices($('#preference'), 'preference', preferences);
+  $('#oldPreference button').onclick = () => { clearOldPreference(); markDirty(); };
   choices($('#palate'), 'palate', tags.palate, true);
   choices($('#decision'), 'state', { accepted: '纳入分析', excluded: '排除样本' });
   choices($('#repeat'), 'repeat', { true: '愿意', false: '不愿意' });
@@ -600,14 +614,30 @@ function drawReview(review = view.review || {}) {
   $('#warning').textContent = warning;
   $('#fields').disabled = !!view.soft_deleted_at;
   $('.actions').hidden = !!view.soft_deleted_at;
+  const { previous } = view.session;
+  clearOldPreference();
+  $('#previousLabel').textContent = previousLabel(previous);
+  $('#preference').hidden = !previous;
+  oldPreference = stalePreference(review, previous);
+  if (oldPreference) {
+    $('#previousChoice').hidden = $('#oldPreference').hidden = false;
+    $('#oldPreference span').textContent = staleLabel(oldPreference);
+  }
   for (const button of form.querySelectorAll('[data-key]')) {
     const { key, value } = button.dataset;
     const selected = Array.isArray(review[key]) ? review[key].includes(value) : String(review[key]) === value;
-    button.setAttribute('aria-pressed', selected);
+    button.setAttribute('aria-pressed', selected && !(key === 'preference' && oldPreference));
   }
   for (const input of form.querySelectorAll('input:not([type=checkbox]),textarea')) input.value = review[input.name] ?? '';
   form.elements.golden.checked = !!review.golden;
-  $('#taste').hidden = !view.bean.eligible || view.review?.rating != null;
+  copiedSetup = undefined;
+  setupButton($('#useSetup'), form, view, copy => {
+    copiedSetup = copy;
+    $('#setupFields').open = true;
+    if ('dose_g' in copy.values) $('#measuredFields').open = true;
+    markDirty();
+  });
+  $('#taste').hidden = !view.bean.eligible || !!tastingLabel(view.review);
   $('#markGolden').textContent = view.review?.golden ? '取消收藏' : view.state === 'pending' ? '纳入分析并收藏' : '收藏本杯';
   const context = view.shot.workflow?.context || {};
   form.elements.coffee_batch.placeholder = view.bean.batch || context.coffeeName || '同一批次请用相同名称';
@@ -656,12 +686,13 @@ function drawReview(review = view.review || {}) {
 }
 
 function readReview() {
-  const review = {};
+  const review = { ...oldPreference };
   for (const button of form.querySelectorAll('[data-key][aria-pressed=true]')) {
     const { key, value } = button.dataset;
     if (key in tags) (review[key] ??= []).push(value);
     else if (key === 'repeat') review[key] = value === 'true';
-    else if (key !== 'rating') review[key] = key === 'state' ? value : Number(value);
+    else if (key === 'preference') Object.assign(review, preferenceFields(value, view.session.previous));
+    else if (key !== 'rating') review[key] = key in sensory ? Number(value) : value;
   }
   if (form.elements.golden.checked) review.golden = true;
   for (const input of form.querySelectorAll('input:not([type=checkbox]),textarea')) {
@@ -784,15 +815,15 @@ async function navigate(position = 0, params = query, preferId, expectedSource) 
   }
 }
 
-function writeReview(old, review) {
+function writeReview(old, review, setupToken) {
   return request(reviewUrl(old.source_shot_id), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source_instance: old.source_instance, base_revision_id: old.current_revision_id,
-                           expected_version: old.version, review }),
+                           expected_version: old.version, review, setup_token: setupToken }),
   });
 }
 
-async function save(review, advance) {
+async function save(review, advance, setupToken) {
   if (busy) return;
   clearTimeout(searchTimer);
   const pendingQuery = filters.checkValidity() ? filterParams() : query;
@@ -802,7 +833,7 @@ async function save(review, advance) {
   const old = view;
   const nextId = page.items[idx() + 1]?.source_shot_id ?? page.next_id;
   try {
-    const saved = await writeReview(old, review);
+    const saved = await writeReview(old, review, setupToken);
     Object.assign(old, saved);
     old.history.unshift(saved);
     drawReview();
@@ -852,24 +883,25 @@ async function reapplyDraft() {
   try {
     const latest = await request(detailUrl(view.source_shot_id));
     if (latest.source_instance !== view.source_instance) throw new Error('来源已变更，请刷新。');
-    const merged = { ...latest.review };
-    const changed = [];
-    for (const key of new Set([...Object.keys(draft), ...Object.keys(base)])) {
-      if (JSON.stringify(draft[key]) === JSON.stringify(base[key]) && latest.review) continue;
-      if (JSON.stringify(base[key]) !== JSON.stringify(merged[key])) changed.push(key);
-      if (key in draft) merged[key] = draft[key];
-      else delete merged[key];
-    }
+    const stale = discardStaleSetup(copiedSetup, draft, latest);
+    const copy = stale ? undefined : copiedSetup;
+    const merged = mergeFeedback(base, draft, latest);
+    const changed = Object.keys({ ...base, ...draft }).filter(key => !comparisonKeys.includes(key)
+      && JSON.stringify(base[key]) !== JSON.stringify(draft[key])
+      && JSON.stringify(base[key]) !== JSON.stringify(latest.review?.[key]));
+    const compareAgain = draft.preference && !matchesPrevious(draft, latest.session.previous);
     view = latest;
     clearChat();
     drawDetail();
     drawReview(merged);
+    copiedSetup = copy;
     markDirty();
     const names = { ...sensory, ...measures, coffee_batch: '豆名或批次', grinder: '磨豆机', grind_setting: '研磨刻度',
-                    state: '样本状态', rating: '评分', note: '备注', repeat: '复刻意愿',
+                    state: '样本状态', rating: '评分', note: '备注', repeat: '复刻意愿', satisfaction: '满意度', next_action: '下一杯',
                     flavors: '风味', observations: '萃取观察', issues: '数据问题', palate: '口感', golden: '黄金萃取' };
     const conflicts = changed.length ? '双方都改过' + changed.map(key => names[key]).join('、') + '，已保留你的输入。' : '';
-    $('#failure').replaceChildren(element('span', conflicts + '已加载最新版，请核对草稿后保存。'));
+    $('#failure').replaceChildren(element('span', conflicts + (compareAgain ? '上一杯已变化，请核对偏好。' : '')
+      + (stale ? '已移除过期的会话建议。' : '') + '已加载最新版，请核对草稿后保存。'));
     $('#failure').hidden = false;
     $('#versions').open = true;
   } catch (error) {
@@ -935,7 +967,13 @@ form.onsubmit = event => {
     notify('请填写本杯豆批次后再收藏。');
     return;
   }
-  if (!$('#save').disabled) save(readReview(), event.submitter === $('#advance'));
+  const review = readReview();
+  if (review.preference && (review.state === 'excluded' || review.issues?.length)
+      && comparisonKeys.some(key => review[key] !== view.review?.[key])) {
+    notify('本杯已排除或存在数据问题，请取消新选的上一杯偏好。');
+    return;
+  }
+  if (!$('#save').disabled) save(review, event.submitter === $('#advance'), copiedSetup?.token);
 };
 form.oninput = markDirty;
 $('#rating').oninput = () => {
@@ -965,12 +1003,12 @@ async function openLink() {
       return;
     }
     if (!ready()) return notify('请先保存当前标注，再打开通知链接。');
-    const rated = linked.review?.rating != null;
+    const rated = !!tastingLabel(linked.review);
     const opened = rated || link.view === 'report' || !linked.bean.eligible
       ? await selectShot(link.shot, link.source, 'report')
       : await lab.openQuick(link.shot, link.source, linked);
     if (opened && hash === location.hash) {
-      if (rated) notify('这杯已评分，已打开萃取报告。');
+      if (rated) notify('这杯已品饮，已打开萃取报告。');
       history.replaceState(null, '', location.pathname + location.search);
     }
   } catch (error) {
@@ -1016,9 +1054,9 @@ const ready = () => !busy && !dirty && filterParams() === query;
 const lab = createLab({ request, reviewUrl, writeReview, selectShot, refresh: refreshLab, ready, notify, palate: tags.palate });
 const hub = createWorkspace({ request, reviewUrl, element, notify, ready, source: () => page?.source_instance,
   selectShot, openQuick: lab.openQuick, refreshLab });
-const report = createReport({ $, element, request, openComparison, reviewUrl, describe, statuses: diagnosticStatuses, evidence(event) {
+const report = createReport({ $, element, request, openComparison, reviewUrl, describe, statuses: diagnosticStatuses, evidence(event, channels) {
   $('[data-mode=detail]').click();
-  focusInterval(event);
+  focusInterval(event, channels);
 } });
 $('#reportTrial').onclick = () => $('#startTrial').click();
 $('#reportTaste').onclick = () => $('#taste').click();

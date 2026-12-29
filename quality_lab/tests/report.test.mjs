@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkComparison, dialLabel, sameShot, signed, trendNotes } from '../ui/report.js';
+import { checkComparison, checkupInterval, dialLabel, sameShot, signed, trendNotes } from '../ui/report.js';
+
+test('checkup focuses the original chart event, pouring segment or full curve', () => {
+  const event = { kind: 'low_flow', start: 4, end: 6 };
+  const view = { curve: [{ time: 0 }, { time: 22 }], diagnostics: { events: [event] },
+    report: { segments: { pouring: [3, 22] } } };
+  assert.equal(checkupInterval(view, 'flow', { ...event }), event);
+  assert.deepEqual(checkupInterval(view, 'resistance'), { start: 3, end: 22 });
+  assert.deepEqual(checkupInterval(view, 'temperature'), { start: 0, end: 22 });
+});
 
 test('comparison requires the active source, shot, revision and saved review', () => {
   const row = { source_shot_id: 'a/b', current_revision_id: 4, version: 0 };

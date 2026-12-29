@@ -21,9 +21,13 @@ function warning(key) {
   return changes[key] + '与预期不同';
 }
 
+export function dialValue(setting) {
+  return /^[0-9]+([.,，][0-9]+)?$/.test(setting) ? Number(setting.replace(/[,，]/, '.')) : setting;
+}
+
 function value(row, key) {
   if (key === 'error') return row.target_yield && row.yield_g ? row.yield_g - row.target_yield : null;
-  if (key === 'grind' && /^[0-9]+([.,，][0-9]+)?$/.test(row.grind)) return Number(row.grind.replace(/[,，]/, '.'));
+  if (key === 'grind') return dialValue(row.grind);
   return row[key];
 }
 
@@ -163,6 +167,7 @@ export function experiments({ $, element, button, notify, show, records, identit
 
   function trialCard(trial) {
     const card = element('section', null, 'card');
+    card.dataset.trial = trial.id;
     const heading = element('div', null, 'bar');
     heading.append(element('h2', changes[trial.parameter] + ' · ' + display(trial.before, trial.parameter) + ' → ' + trial.target),
       element('b', statuses[trial.status]));
@@ -200,5 +205,5 @@ export function experiments({ $, element, button, notify, show, records, identit
     $('#startHere').hidden = items.some(trial => ['waiting', 'paired'].includes(trial.status));
     $('#trialList').replaceChildren(...items.map(trialCard));
   }
-  return { draw, start };
+  return { draw, start, choose };
 }

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, batches, beans, diagnostics, experiments, golden, learning, notify, overview, reviews, similar
+from . import __version__, batches, beans, diagnostics, experiments, golden, learning, notify, overview, reviews, sessions, similar
 from .canonical import strict_json_loads
 
 from .client import DecaidClient, DecaidClientError
@@ -47,6 +47,8 @@ ASSETS = {
     "/ui/lab.js": ("lab.js", "text/javascript"),
     "/ui/overview.js": ("overview.js", "text/javascript"),
     "/ui/workspace.js": ("workspace.js", "text/javascript"),
+    "/ui/sessions.js": ("sessions.js", "text/javascript"),
+    "/ui/feedback.js": ("feedback.js", "text/javascript"),
     "/ui/trials.js": ("trials.js", "text/javascript"),
     "/ui/organize.js": ("organize.js", "text/javascript"),
     "/ui/dashboard.js": ("dashboard.js", "text/javascript"),
@@ -300,7 +302,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
 
     def _handle_post(self, path: str, query: dict[str, list[str]]) -> None:
         operations = {"/api/v1/batches/preview": batches.preview, "/api/v1/batches": batches.apply,
-                      "/api/v1/experiments": experiments.save,
+                      "/api/v1/experiments": experiments.save, "/api/v1/sessions": sessions.save,
                       "/api/v1/batches/undo": batches.undo}
         if path in operations:
             self._review(None, query, operations[path])
@@ -390,7 +392,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid_review", str(exc)) from None
         except KeyError:
             raise self._shot_not_found(shot_id) from None
-        except reviews.ReviewConflict:
+        except (reviews.ReviewConflict, sessions.Conflict):
             raise ApiError(409, "review_conflict", "shot or review has changed") from None
         except sqlite3.OperationalError as exc:
             if exc.sqlite_errorcode & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):

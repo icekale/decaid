@@ -84,6 +84,27 @@
 #trials .bar b { color: var(--green); white-space: nowrap; }
 #trials .pair { flex-wrap: wrap; }
 #trials .pair button { padding: 10px 14px; font-size: 14px; }
+#sessions .bar, #sessions .pair, .sessionRow { flex-wrap: wrap; gap: 8px; }
+#sessions .pair button { min-height: 36px; font-size: 13px; }
+#sessionGap { width: 76px; text-align: center; }
+#sessionList { display: grid; gap: 15px; margin: 16px 0; }
+#sessionList .card > .pair { margin-top: 10px; }
+.sessionSetup select { width: min(225px, 70%); }
+.sessionRow { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px;
+  display: flex; align-items: center; justify-content: space-between; }
+.sessionInfo { flex: 1 1 350px; min-width: 0; line-height: 1.7; }
+.sessionInfo > button { display: grid; gap: 2px; justify-content: start;
+  text-align: left; white-space: normal; border: 0; padding: 4px 0; line-height: 1.6; }
+.sessionInfo > b { display: block; color: var(--green); font-size: 13px; }
+.checkup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); gap: 8px; }
+.checkup section { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; padding: 12px; gap: 3px; }
+.checkup section .bar { margin-bottom: 3px; }
+.checkup .bar .link { font-weight: 650; padding: 6px 0; }
+.checkup .reportAlerts { margin-top: 5px; }
+@media (max-width: 560px) {
+  #sessions .pair button { min-height: 42px; }
+  #sessionList .card { padding: 12px; }
+}
 .compareTrial { width: 100%; table-layout: fixed; border-collapse: collapse; white-space: normal; }
 .compareTrial td, .compareTrial th { text-align: right; border-bottom: 1px solid var(--line); padding: 8px; font-size: 13px; }
 .compareTrial td:first-child, .compareTrial th:first-child { text-align: left; }

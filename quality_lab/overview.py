@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import advice, diagnostics, golden, insights
+from . import advice, diagnostics, golden, insights, sessions
 from .features import EXTRACTOR_VERSION
 from .profiles import display_name
 from .time_utils import local_datetime
@@ -102,7 +102,13 @@ def overview(db: sqlite3.Connection, source: str, timezone: str) -> dict:
         local = local_datetime(item["shot_timestamp"], zone)
         report = reports.get(item["source_shot_id"], {})
         flags = sorted({event["kind"] for event in report.get("events", [])})
+        review = json.loads(row['review_json'] or '{}') if item['state'] == 'accepted' else {}
         items.append(dict(item, day=local.date().isoformat() if local else None,
+                          satisfaction=review.get('satisfaction'), next_action=review.get('next_action'),
+                          palate=review.get('palate', []),
+                          preference=review.get('preference'), previous_shot_id=review.get('previous_shot_id'),
+                          previous_revision_id=review.get('previous_revision_id'),
+                          inferred_grind=advice.dial_details(row)['inferred_grind'],
                           local_time=local.isoformat() if local else None, flags=flags,
                           attention=report.get("status") == "attention"))
     _golden_priorities(db, items)
@@ -110,4 +116,5 @@ def overview(db: sqlite3.Connection, source: str, timezone: str) -> dict:
                            ON b.source_instance=a.source_instance AND b.batch=a.active
                            WHERE a.source_instance=?""", (source,)).fetchone()
     return {"source_instance": source, "timezone": timezone, "today": datetime.now(zone).date().isoformat(),
-            "items": items, "groups": _groups(items), "active": json.loads(active[0]) if active else None}
+            "items": items, "groups": _groups(items), "sessions": sessions.snapshot(db, source),
+            "active": json.loads(active[0]) if active else None}
