@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from conftest import make_shot
-from quality_lab import golden, reviews, store
+from quality_lab import diagnostics, golden, reviews, store
 from quality_lab.client import DecaidClient
 from quality_lab.sync import perform_sync
 from test_api_cli import SOURCE, _json, api
@@ -58,6 +58,22 @@ def test_rolling_diagnostics_intervals_exclusions_and_recipe_identity(api, fake_
     url = review_url(base, "0")
     _post(url, _edit(_json(url)[2], {"state": "excluded"}))
     assert diagnose(12)["samples"] == 11
+
+
+def test_diagnostic_window_evicts_old_shots_and_excludes_simultaneous_shots(api, db, fake_decaid, monkeypatch):
+    base, _ = api
+    monkeypatch.setattr(diagnostics, "WINDOW", 12)
+    shots = fake_decaid.shots = {str(i): espresso(i, seconds=24 if i < 7 else 20) for i in range(14)}
+    shots["14"] = espresso(14, seconds=26)
+    shots["15"] = espresso(15, stamp=shots["14"]["timestamp"], seconds=26)
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    scan = _json(base + "/api/v1/diagnostics")[2]
+    for key in ("14", "15"):
+        result = _json(review_url(base, key))[2]["diagnostics"]
+        assert result["samples"] == 12
+        duration = next(e for e in result["events"] if e["kind"] == "duration")
+        assert duration["median"] == 20 and duration["deviation"] == 4
+        assert next(x for x in scan["items"] if x["source_shot_id"] == key)["events"] == result["events"]
 
 
 def test_each_sustained_low_flow_interval_survives_reindex(api, db, fake_decaid):

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from quality_lab import golden
+from quality_lab import golden, store
 from quality_lab.client import DecaidClient
 from quality_lab.sync import perform_sync
 from test_api_cli import SOURCE, _json, api
@@ -19,6 +19,20 @@ def configured(i, seconds=20, **kwargs):
 
 def report(base, key):
     return _json(review_url(base, str(key)))[2]["report"]
+
+
+def test_existing_history_gains_time_index_on_startup(api, db, fake_decaid):
+    base, _ = api
+    fake_decaid.shots = {str(i): configured(i) for i in range(3)}
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    label(db, 2, 8)
+    db.execute("DROP INDEX IF EXISTS idx_active_shots_utc")
+    before = _json(review_url(base, "2"))[2]
+    store.init_db(db)
+    store.init_db(db)
+    indexes = {row["name"] for row in db.execute("PRAGMA index_list(source_shots)")}
+    assert "idx_active_shots_utc" in indexes
+    assert _json(review_url(base, "2"))[2] == before
 
 
 def test_report_is_deterministic_strictly_prior_and_review_aware(api, db, fake_decaid):

@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS sync_state (
 """
 
 
-def connect(db_path: str | Path, timezone: str = "Asia/Shanghai") -> sqlite3.Connection:
+def connect(db_path: str | Path, timezone: str = "Asia/Shanghai", *, check_same_thread: bool = True) -> sqlite3.Connection:
     zone = ZoneInfo(timezone)
 
     def local_day(stamp):
@@ -138,7 +138,7 @@ def connect(db_path: str | Path, timezone: str = "Asia/Shanghai") -> sqlite3.Con
     path_text = str(db_path)
     if path_text != ":memory:":
         Path(path_text).expanduser().parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path_text, timeout=30.0, isolation_level=None)
+    connection = sqlite3.connect(path_text, timeout=30.0, isolation_level=None, check_same_thread=check_same_thread)
     connection.row_factory = sqlite3.Row
     connection.create_function("local_day", 1, local_day, deterministic=True)
     connection.execute("PRAGMA foreign_keys = ON")
@@ -161,6 +161,9 @@ def init_db(connection: sqlite3.Connection) -> None:
                                      + experiments.SCHEMA_SQL + notify.SCHEMA_SQL + sessions.SCHEMA_SQL
                                      + llm.SCHEMA_SQL)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        connection.execute("""CREATE INDEX IF NOT EXISTS idx_active_shots_utc
+                              ON source_shots(source_instance, shot_timestamp_utc, source_shot_id)
+                              WHERE soft_deleted_at IS NULL AND shot_timestamp_utc IS NOT NULL""")
         missing = connection.execute(
             """SELECT r.id FROM source_shot_revisions r
                LEFT JOIN shot_index i ON i.revision_id = r.id

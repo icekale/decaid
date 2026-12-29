@@ -81,6 +81,20 @@ def test_baseline_uses_prior_comparable_shots_and_current_revision(api, fake_dec
     assert _json(review_url(base, "2"))[2]["baseline"]["shots"] == []
 
 
+def test_utc_baseline_uses_fractional_seconds_offsets_and_id_at_window_boundary(api, fake_decaid):
+    base, _ = api
+    shots = fake_decaid.shots = {str(i): shot(str(i), i) for i in range(1, 13)}
+    shots["1"]["timestamp"] = "2026-01-02T00:00:00Z"
+    shots["2"]["timestamp"] = "2026-01-02T08:00:00+08:00"
+    shots["11"]["timestamp"] = "2026-01-11T09:00:00.000001+01:00"
+    shots["12"]["timestamp"] = "2026-01-11T08:00:00.000002Z"
+    shots["tie"] = shot("tie", 12)
+    shots["tie"]["timestamp"] = "2026-01-11T16:00:00.000002+08:00"
+    _json(base + "/api/v1/sync", "POST")
+    rows = _json(review_url(base, "12") + "?window=10")[2]["baseline"]["shots"]
+    assert [row["source_shot_id"] for row in rows] == [str(i) for i in range(2, 12)]
+
+
 def test_manual_measurements_remain_independent_and_follow_review_state(api, fake_decaid):
     base, _ = api
     fake_decaid.shots = {"a": shot("a", 1), "b": shot("b", 2)}

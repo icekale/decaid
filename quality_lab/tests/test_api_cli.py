@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import io
 import json
+import socket
 import threading
 import time
 import urllib.error
@@ -46,8 +48,9 @@ def api(db_path, fake_decaid):
         thread.join(timeout=2.0)
 
 
-def _request(url, method="GET"):
-    request = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None)
+def _request(url, method="GET", headers=None):
+    request = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None,
+                                     headers=headers or {})
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             return response.status, dict(response.headers), response.read()
@@ -74,6 +77,83 @@ def _seed(db_path, fake_decaid):
         )
     finally:
         connection.close()
+
+
+def test_static_assets_negotiate_gzip_and_revalidate_each_representation(api):
+    base, _ = api
+    url = base + "/ui/app.js"
+    status, plain, script = _request(url)
+    assert status == 200 and "Content-Encoding" not in plain
+    assert plain["Cache-Control"] == "private, no-cache"
+    assert plain["Vary"] == "Accept-Encoding"
+    assert plain["ETag"]
+    headers = {"Accept-Encoding": "br, GZip; q=0.8", "If-None-Match": plain["ETag"]}
+    status, encoded, body = _request(url, headers=headers)
+    assert status == 200 and encoded["Content-Encoding"] == "gzip"
+    assert encoded["ETag"] != plain["ETag"]
+    assert int(encoded["Content-Length"]) == len(body) < len(script)
+    assert gzip.decompress(body) == script
+    headers["If-None-Match"] = '"older", W/' + encoded["ETag"]
+    status, cached, body = _request(url, headers=headers)
+    assert (status, body) == (304, b"")
+    for name in ("ETag", "Vary", "Cache-Control", "Content-Security-Policy"):
+        assert cached[name] == encoded[name]
+    status, headers, body = _request(url, headers={"Accept-Encoding": "*;q=1, gzip;q=0"})
+    assert status == 200 and body == script and headers["ETag"] == plain["ETag"]
+    assert _request(base + "/", headers={"If-None-Match": "*"})[0] == 304
+
+
+def test_large_json_get_compression_keeps_api_uncacheable(api, db_path, fake_decaid):
+    base, _ = api
+    _seed(db_path, fake_decaid)
+    url = base + "/api/v1/source-shots/a/review"
+    original = _request(url)[2]
+    options = {"Accept-Encoding": "gzip", "If-None-Match": "*"}
+    status, headers, body = _request(url, headers=options)
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert "ETag" not in headers and headers["Vary"] == "Accept-Encoding"
+    assert headers["Content-Encoding"] == "gzip" and gzip.decompress(body) == original
+    assert len(body) < len(original)
+    status, headers, body = _request(base + "/missing", headers=options)
+    assert status == 404 and headers["Cache-Control"] == "no-store"
+    assert "Content-Encoding" not in headers and json.loads(body)["error"]["code"] == "not_found"
+
+
+def test_overview_reuses_gzip_within_snapshot_budget(api, db_path, fake_decaid, monkeypatch):
+    base, server = api
+    _seed(db_path, fake_decaid)
+    url = base + "/api/v1/overview"
+    options = {"Accept-Encoding": "gzip"}
+    compress = gzip.compress
+    calls = []
+
+    def counted(data, **kwargs):
+        calls.append(len(data))
+        return compress(data, **kwargs)
+
+    monkeypatch.setattr(gzip, "compress", counted)
+    original = _request(url)[2]
+    for _ in range(2):
+        assert gzip.decompress(_request(url, headers=options)[2]) == original
+    assert calls == [len(original)]
+    server._target = (server.config.base_url, "other")
+    assert _json(url)[2]["items"] == []
+    server._target = (server.config.base_url, SOURCE)
+    monkeypatch.setattr("quality_lab.server.MAX_OVERVIEW_BYTES", len(original))
+    for _ in range(2):
+        assert gzip.decompress(_request(url, headers=options)[2]) == original
+    assert calls == [len(original)] * 3
+
+
+def test_bind_uses_listening_address_without_reverse_dns(db_path, monkeypatch):
+    def unexpected_lookup(host):
+        pytest.fail(f"unexpected reverse lookup for {host}")
+
+    monkeypatch.setattr(socket, "getfqdn", unexpected_lookup)
+    config = load_config(environ={}, db_path=db_path)
+    with QualityLabHTTPServer(config, ("0.0.0.0", 0)) as server:
+        assert server.server_name == "0.0.0.0"
+        assert server.server_port == server.server_address[1] != 0
 
 
 def test_health(api):

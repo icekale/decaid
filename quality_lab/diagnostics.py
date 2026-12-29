@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from bisect import bisect_left, insort
 from collections import Counter, defaultdict, deque
 from itertools import groupby
 from statistics import mean, median
@@ -167,20 +168,41 @@ def summary(row: sqlite3.Row) -> dict:
     return current
 
 
-def _report(current: dict, history: deque) -> dict:
+class _History:
+    def __init__(self):
+        self.rows = deque()
+        self.samples = {key: [] for key in METRICS}
+
+    def append(self, row: dict) -> None:
+        if len(self.rows) == WINDOW:
+            oldest = self.rows.popleft()
+            for key, values in self.samples.items():
+                value = oldest[key]
+                if value is not None and abs(value) <= 1e6:
+                    values.pop(bisect_left(values, value))
+        self.rows.append(row)
+        for key, values in self.samples.items():
+            value = row[key]
+            if value is not None and abs(value) <= 1e6:
+                insort(values, value)
+
+
+def _report(current: dict, history: _History) -> dict:
     events = current["events"].copy()
     families = {"scale" if event["kind"].startswith("scale") else "hydraulics" for event in events}
     for key, (floor, family) in METRICS.items():
         value = current[key]
-        if value is None or abs(value) > 1e6 or len(history) < MINIMUM:
+        samples = history.samples[key]
+        if value is None or abs(value) > 1e6 or len(samples) < MINIMUM:
             continue
-        samples = [s[key] for s in history if s[key] is not None and abs(s[key]) <= 1e6]
-        if len(samples) < MINIMUM:
+        middle, odd = divmod(len(samples), 2)
+        typical = samples[middle] if odd else (samples[middle - 1] + samples[middle]) / 2
+        delta = value - typical
+        minimum = max(floor, abs(typical) * 0.02 if key != "temperature" else 0)
+        if abs(delta / minimum) <= 3.5:
             continue
-        typical = median(samples)
         mad = median(abs(v - typical) for v in samples)
-        spread = max(floor, 1.4826 * mad, abs(typical) * 0.02 if key != "temperature" else 0)
-        score = (value - typical) / spread
+        score = delta / max(minimum, 1.4826 * mad)
         if abs(score) <= 3.5:
             continue
         region = "pouring" if key == "resistance" else key
@@ -191,13 +213,13 @@ def _report(current: dict, history: deque) -> dict:
             event.update(target=current["target_yield"], actual=current["actual_yield"], start=max(0, end - 1))
         events.append(event)
         families.add(family)
-    if len(history) < MINIMUM:
+    if len(history.rows) < MINIMUM:
         status = "collecting"
     elif len(families) >= 2:
         status = "attention"
     else:
         status = "hint" if events else "typical"
-    return {"status": status, "samples": len(history), "events": events}
+    return {"status": status, "samples": len(history.rows), "events": events}
 
 
 def analyze(db: sqlite3.Connection, source: str, revision: int | None = None) -> dict:
@@ -219,23 +241,28 @@ def analyze(db: sqlite3.Connection, source: str, revision: int | None = None) ->
             continue
         groups[row["recipe"], stamp.tzinfo].append((stamp, row))
     for group in groups.values():
-        history = deque(maxlen=WINDOW)
+        history = _History()
         group.sort(key=lambda entry: (entry[0], entry[1]["source_shot_id"]))
+        if revision is not None:
+            target = next(((stamp, row) for stamp, row in group if row["current_revision_id"] == revision), None)
+            if target is None:
+                continue
+            end = bisect_left(group, target[0], key=lambda entry: entry[0])
+            for _, row in group[max(0, end - WINDOW):end]:
+                history.append(summary(row))
+            return dict(_report(summary(target[1]), history), version=VERSION, minimum=MINIMUM)
         for _, simultaneous in groupby(group, key=lambda entry: entry[0]):
             batch = []
             for stamp, row in simultaneous:
                 current = summary(row)
                 batch.append(current)
-                if revision is not None and row["current_revision_id"] != revision:
-                    continue
                 report = _report(current, history)
-                if revision is not None:
-                    return dict(report, version=VERSION, minimum=MINIMUM)
                 counts[report["status"]] += 1
                 if report["events"]:
                     reports.append(dict(report, source_shot_id=row["source_shot_id"], shot_timestamp=row["shot_timestamp"],
                                         profile=display_name(row["profile_title"])))
-            history.extend(batch)
+            for current in batch:
+                history.append(current)
     if revision is not None:
         return {"status": "skipped", "samples": 0, "events": [], "version": VERSION, "minimum": MINIMUM}
     reports.sort(key=lambda item: item["shot_timestamp"], reverse=True)

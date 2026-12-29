@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.20.1)
+# Decaid Quality Lab (0.20.2)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -417,8 +417,10 @@ curl -fsS 'http://127.0.0.1:8787/api/v1/export?format=csv' -o /tmp/quality-lab-s
 docker compose -f quality_lab/docker-compose.yml down
 ```
 
-Compose publishes only `127.0.0.1:8787`. The service runs as UID 10001 and keeps SQLite in the
-named volume `quality_lab_data` across container replacement and `down`. The API provides access
+Compose publishes only `127.0.0.1:8787`. The service runs as UID 10001 and GID 10001 and keeps
+SQLite in the named volume `quality_lab_data` across container replacement and `down`. If your
+bind mount relies on group access via GID 999, grant UID 10001 write access to the data directory
+and database files before upgrading to the Alpine image in 0.20.2. The API provides access
 to the complete shot records, including annotations, with no built-in authentication or TLS.
 Quality Lab trusts clients that can access its API to change AI settings, select a provider
 and use the configured credentials. Limit proxy access to trusted operators.
