@@ -355,19 +355,50 @@
     <p id="aiProvider"></p>
     <form id="aiForm">
       <fieldset disabled>
-        <label><input type="checkbox" id="aiEnabled"> 为当前来源启用云端 AI</label>
-        <div class="formGrid">
-          <label>模型 ID<input id="aiModel" maxlength="128" autocomplete="off" placeholder="填写服务商提供的名称"></label>
+        <label>接口地址 <small>Chat Completions</small>
+          <input id="aiBaseUrl" type="url" required maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://openrouter.ai/api/v1">
+        </label>
+        <div>
+          <div class="bar"><label for="aiKey">API Key</label><button id="resetProvider" type="button" class="link" hidden>恢复默认接口</button></div>
+          <div class="aiRow">
+            <input id="aiKey" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false" aria-describedby="aiKeyHint">
+            <button id="showKey" type="button" aria-controls="aiKey">显示</button>
+          </div>
+          <small id="aiKeyHint"></small>
+        </div>
+        <div>
+          <label for="aiModel">模型 ID</label>
+          <div class="aiRow">
+            <input id="aiModel" maxlength="128" autocomplete="off" spellcheck="false" placeholder="手动填写或从列表选择">
+            <button id="pickModel" type="button" aria-expanded="false" aria-controls="modelPicker">获取模型列表</button>
+          </div>
+          <small id="modelInfo" role="status"></small>
+          <div id="modelPicker" hidden>
+            <div class="aiRow">
+              <input id="modelSearch" role="combobox" aria-label="搜索模型" placeholder="搜索模型名称或 ID" autocomplete="off" spellcheck="false" aria-controls="modelOptions" aria-expanded="false" aria-autocomplete="list">
+              <button type="button" id="refreshModels">刷新列表</button>
+            </div>
+            <div id="modelOptions" role="listbox" aria-label="可选模型"></div>
+            <small id="noModels" role="status" hidden>未找到匹配项，可在上方手动填写模型 ID。</small>
+          </div>
+        </div>
+        <div class="aiLimits">
+          <div>
+            <label><input type="checkbox" id="aiEnabled"> 为当前来源启用云端 AI</label>
+            <label><input type="checkbox" id="aiAuto"> 同步新萃取后自动生成解读</label>
+          </div>
           <label>每日调用上限<input id="aiLimit" type="number" min="1" max="1000" required></label>
         </div>
-        <label><input type="checkbox" id="aiAuto"> 同步新萃取后自动生成解读</label>
-        <p>生成解读会发送本杯和同会话上一杯的指标、评分及历史统计摘要。原始曲线、名称和备注留在本机。自动分析仅处理开启后新萃取的有效记录。</p>
-        <p>云端追问会发送你的问题和最近 4 轮云端对话，按需查询历史摘要及已保存的满意度、复刻意愿和偏好。连接测试只发送模拟问题。</p>
+        <details><summary>哪些数据会发送到云端？</summary>
+          <p>获取列表只向接口请求模型目录。生成解读会发送本杯和同会话上一杯的指标、评分及历史统计摘要。原始曲线、名称和备注留在本机。自动分析仅处理开启后新萃取的有效记录。</p>
+          <p>云端追问会发送你的问题和最近 4 轮云端对话，按需查询历史摘要及已保存的满意度、复刻意愿和偏好。连接测试只发送模拟问题。</p>
+        </details>
         <div class="bar"><button id="testAI" type="button">测试连接</button><button class="primary">保存设置</button></div>
       </fieldset>
     </form>
     <p id="aiUsage"></p>
     <p role="status" id="aiFeedback"></p>
+    <button id="retryAI" type="button" hidden>重新读取设置</button>
   </dialog>
   <dialog class="labDialog" id="records" aria-labelledby="recordsTitle">
     <div class="bar"><h2 id="recordsTitle"></h2><button data-close>关闭</button></div>

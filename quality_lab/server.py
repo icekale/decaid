@@ -360,7 +360,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         self._send_json(200, page)
 
     def _ai(self, action: str) -> None:
-        operations = {"settings": llm.save, "test": llm.test_connection, "chat": coach.chat,
+        operations = {"settings": llm.save, "models": llm.models, "test": llm.test_connection, "chat": coach.chat,
                       "report": coach.report, "cached": coach.report}
         if action not in operations:
             raise ApiError(404, "not_found", "unknown AI operation")
@@ -709,10 +709,8 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
             worker.start()
         notifier = threading.Thread(target=self._notify_loop, daemon=True)
         notifier.start()
-        analyst = None
-        if self.config.ai_api_key:
-            analyst = threading.Thread(target=self._ai_loop, daemon=True)
-            analyst.start()
+        analyst = threading.Thread(target=self._ai_loop, daemon=True)
+        analyst.start()
         try:
             super().serve_forever(poll_interval)
         finally:
@@ -725,7 +723,9 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
         while not self._stop_sync.is_set():
             try:
                 with closing(connect(self.config.db_path, self.config.timezone)) as db:
-                    if coach.drain(db, self.config, self.active_source_id):
+                    source = self.active_source_id
+                    queued = db.execute("SELECT 1 FROM ai_jobs WHERE source_instance=? LIMIT 1", (source,)).fetchone()
+                    if queued and coach.drain(db, self.config, source):
                         continue
             except llm.Error as exc:
                 LOGGER.warning("automatic analysis failed: %s", exc.code)

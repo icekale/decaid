@@ -142,6 +142,18 @@ def _interval(env: Mapping[str, str], name: str) -> int:
     return interval
 
 
+def ai_endpoint(value: str) -> str:
+    url = value.rstrip("/")
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or parsed.port == 0 or re.search(r"[^!-~]|[?#\\]", url)):
+            raise ValueError
+    except ValueError:
+        raise ConfigError("QUALITY_LAB_AI_BASE_URL must be an HTTPS base URL without credentials, query or fragment") from None
+    return url
+
+
 def load_config(
     environ: Mapping[str, str] | None = None,
     *,
@@ -189,14 +201,7 @@ def load_config(
     except (ValueError, ZoneInfoNotFoundError) as exc:
         raise ConfigError("Check the IANA name in QUALITY_LAB_TIMEZONE and install tzdata if missing") from exc
 
-    ai_url = (_optional(env, "QUALITY_LAB_AI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
-    try:
-        parsed = urlsplit(ai_url)
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-                or parsed.port == 0 or re.search(r"[^!-~]|[?#\\]", ai_url)):
-            raise ValueError
-    except ValueError:
-        raise ConfigError("QUALITY_LAB_AI_BASE_URL must be an HTTPS base URL without credentials, query or fragment") from None
+    ai_url = ai_endpoint(_optional(env, "QUALITY_LAB_AI_BASE_URL") or "https://api.openai.com/v1")
     ai_key = _optional(env, "QUALITY_LAB_AI_API_KEY")
     if ai_key and not re.fullmatch(r"[!-~]+", ai_key):
         raise ConfigError("QUALITY_LAB_AI_API_KEY must contain printable ASCII without spaces")

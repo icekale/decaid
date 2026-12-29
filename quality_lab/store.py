@@ -22,7 +22,7 @@ from .profiles import display_name
 from .rules import evaluate
 from .time_utils import local_datetime, parse_iso_datetime, to_utc_iso
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS source_shots (

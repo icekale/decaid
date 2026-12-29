@@ -1,5 +1,6 @@
 /data/
 *.sqlite3*
+*.ai-keys/
 *.egg-info/
 /build/
 /tailscale.users

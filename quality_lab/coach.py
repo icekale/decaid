@@ -119,7 +119,7 @@ def report(db, config, source, body, *, cached_only=False, automatic=False):
         if automatic and not state['automatic']:
             raise llm.changed()
         facts = _snapshot(db, body, REPORT_QUERIES)
-        digest = sha256_hex(canonical_json([config.ai_base_url, state['model'], SYSTEM, REPORT, body['version'], facts]))
+        digest = sha256_hex(canonical_json([state['base_url'], state['model'], SYSTEM, REPORT, body['version'], facts]))
         row = db.execute('SELECT * FROM ai_reports WHERE revision=? AND digest=?', (revision, digest)).fetchone()
         if row and row['report']:
             return dict(report=json.loads(row['report']), cached=True, created_at=row['created_at'], model=state['model'])
