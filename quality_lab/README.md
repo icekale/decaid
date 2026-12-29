@@ -1,4 +1,4 @@
-# Decaid Quality Lab (Phase 8.8 · 0.16.0)
+# Decaid Quality Lab (0.17.0)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -9,8 +9,11 @@ covers the Chinese history browser, interactive chart and local review queue.
 
 Open **http://127.0.0.1:8787/** after starting the service. Select **同步历史** for manual sync. Existing
 histories open offline as well. Open **萃取历史** and choose **未标注** in the status filter to work through a queue.
-Hover, tap or use the arrow keys on the chart to inspect individual samples. Drag to zoom and
-select **全程** to reset. A dashed line follows the active pump target. Missing values break
+Select channels above the chart, then hover, tap or use the arrow keys to inspect their readings
+below it. Drag to zoom and select **全程** to reset. Temperature has its own scale and appears
+in a synchronized panel when both main axes are in use. Dashed lines show the active pump target or
+the comparison shot. When comparing shots, each column shows its own nearest sample time.
+Differences subtract the target or comparison value from the current reading. Missing values break
 the line and gaps longer than both 0.8 seconds and three median sample intervals are shaded.
 The chart skips duplicate timestamps. Missing or reversed timestamps break the line.
 The review response reports counts by reason in `curve_skipped`. Mixed time bases suppress the

@@ -35,13 +35,17 @@
     </details>
   </header>
   <div id="hub">
-    <div class="bar hubTitle"><h1>萃取总览</h1><button id="reloadHub">刷新</button></div>
+    <div class="bar hubTitle">
+      <div><h1>萃取总览</h1><small id="calendar"></small></div>
+      <div id="periods" class="options" role="group" aria-label="时间范围" hidden>
+        <button data-days="1" aria-pressed="false">今天</button><button data-days="7" aria-pressed="false">7 天</button>
+        <button data-days="30" aria-pressed="false">30 天</button><button data-days="90" aria-pressed="false">90 天</button>
+        <button data-days="0" aria-pressed="true">全部</button>
+      </div>
+      <button id="reloadHub"><svg aria-hidden="true"><use href="#syncIcon"/></svg>刷新</button>
+    </div>
     <p id="hubStatus" role="status">正在读取萃取记录…</p>
     <section id="overview" hidden>
-      <div class="bar rangeLine"><div id="periods" class="options" aria-label="时间范围">
-        <button data-days="1">今天</button><button data-days="7">7 天</button><button data-days="30">30 天</button>
-        <button data-days="90">90 天</button><button data-days="0" aria-pressed="true">全部</button>
-      </div><small id="calendar"></small></div>
       <div id="totals"></div>
       <div class="dashgrid">
         <section class="card timeline">
@@ -53,8 +57,8 @@
             <option value="spread">时长稳定性 · s</option>
           </select></div>
           <select id="trendRecipe" aria-label="稳定性配方" hidden></select>
-          <canvas id="daily" tabindex="0" aria-label="每日趋势，方向键选日期，回车查看当天记录"></canvas>
-          <div class="bar"><small id="coverage"></small><button class="link" id="point"></button></div>
+          <canvas id="daily" tabindex="0" aria-label="每日趋势，方向键选日期，回车查看样本" aria-describedby="point"></canvas>
+          <div class="bar"><small id="coverage"></small><button class="link" id="point" hidden><span></span><strong></strong><svg aria-hidden="true"><use href="#arrow"/></svg></button></div>
         </section>
         <section class="card" id="bag"><div class="bar"><h2>当前咖啡豆</h2><button class="link" id="editBag">管理档案</button></div><div></div></section>
         <section class="card"><div class="bar"><h2>最近萃取</h2><div class="pair"><button class="link" id="latestReport">最新报告</button><button class="link" id="showAll">查看记录</button></div></div><div class="labList" id="recent"></div></section>
@@ -231,10 +235,21 @@
       </section>
       <section class="card chart">
         <div class="bar"><h2>萃取曲线</h2><div class="pair"><button id="zoomOut" aria-label="缩小">−</button><button id="zoomIn" aria-label="放大">+</button><button id="resetZoom">全程</button></div></div>
-        <div id="legend"></div>
-        <div id="plot"><canvas tabindex="0" aria-label="萃取曲线，用左右键查看采样点"></canvas><div id="tooltip" hidden></div></div>
+        <div id="legend" role="group" aria-label="显示曲线"></div>
+        <div id="plot">
+          <canvas tabindex="0" aria-label="萃取曲线，用左右键查看采样点" aria-describedby="readings"></canvas>
+          <table id="readings" aria-label="曲线读数">
+            <thead><tr>
+              <th id="sampleTime" scope="col"></th>
+              <th scope="col">本杯<small id="currentTime"></small></th>
+              <th scope="col"><span id="otherName"></span><small id="otherTime"></small></th>
+              <th scope="col">差值</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
         <p id="noCurve" hidden>缺少有效的连续时间轴，无法绘制曲线。</p>
-        <div id="chartFoot"><span id="lineKey">虚线为目标值</span><span id="gaps"></span><span>拖动放大 · 双击复位</span></div>
+        <div id="chartFoot"><span id="lineKey"></span><span id="gaps"></span><span>轻点读数 · 拖动放大 · 双击复位</span></div>
       </section>
       <section class="card" id="diagnostics" hidden>
         <div class="bar"><h2>异常诊断</h2><small id="diagnosis"></small></div>

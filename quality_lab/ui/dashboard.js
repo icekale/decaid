@@ -1,5 +1,6 @@
-import { calendarStatus, daily, inWindow, median, priorities, stability } from './overview.js';
+import { calendarStatus, daily, dailyValue, inWindow, median, priorities, stability } from './overview.js';
 import { fmt } from './findings.js';
+import { dailyScale } from './plot.js';
 
 const flags = {
   scale_negative: '秤读数为负', scale_gap: '称重中断', scale_jump: '秤读数跳变', yield_delta: '液重偏差',
@@ -39,38 +40,44 @@ export function plot(canvas, points, index, columns, perShot = false) {
     ctx.fillText('当前范围内暂无可用数据', width / 2, height / 2);
     return;
   }
-  const floor = columns ? 0 : Math.min(...values);
-  const high = Math.max(...values);
-  const pad = columns ? 0 : Math.max(0.1, (high - floor) * 0.15);
-  const min = floor - pad;
-  const range = (high - min + pad) || 1;
+  const ticks = dailyScale(values, columns);
+  const min = ticks[0];
+  const range = ticks.at(-1) - min;
   const step = (width - 56) / points.length;
   const x = i => 42 + step * (i + 0.5);
   const y = value => height - 30 - (height - 52) * (value - min) / range;
-  const ticks = columns && high < 5 && Number.isInteger(high) ? Math.max(high, 1) : 4;
-  for (let i = 0; i <= ticks; i++) {
-    const value = min + i * range / ticks;
-    ctx.fillStyle = '#667973';
+  const selected = x(index);
+  const highlight = Math.min(50, Math.max(step, 8));
+  ctx.fillStyle = '#e5f4ed';
+  ctx.fillRect(selected - highlight / 2, 12, highlight, height - 42);
+  for (const value of ticks) {
+    ctx.fillStyle = '#546862';
     ctx.textAlign = 'right';
-    ctx.fillText(fmt(value, '', 2), 34, y(value) + 4);
-    ctx.fillStyle = '#e7eee9';
-    ctx.fillRect(42, y(value), width - 56, 1);
+    ctx.fillText(fmt(value, '', 2), 34, y(value) + 4, 34);
+    ctx.fillStyle = '#e0e9e5';
+    ctx.fillRect(42, Math.round(y(value)), width - 56, 1);
   }
+  ctx.fillStyle = '#6aa891';
+  ctx.fillRect(Math.round(selected), 12, 1, height - 42);
   ctx.textAlign = 'center';
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#31876a';
-  const stride = Math.ceil(65 / step);
+  ctx.lineWidth = 2.25;
+  ctx.strokeStyle = '#168365';
+  const multipleYears = points[0].day.slice(0, 4) !== points.at(-1).day.slice(0, 4);
+  const spacing = multipleYears ? 78 : 54;
+  const labelX = i => Math.min(x(i), width - spacing / 2 + 3);
+  const dateLabel = day => day.slice(multipleYears ? 2 : 5).replaceAll('-', '/');
+  const stride = Math.ceil(spacing / step);
   points.forEach(({ value, day }, i) => {
-    if (i % stride === 0) {
-      ctx.fillStyle = '#667973';
-      ctx.fillText(day.slice(5).replace('-', '/'), Math.min(x(i), width - 19), height - 7);
+    if (i % stride === 0 && Math.abs(labelX(i) - labelX(index)) >= spacing) {
+      ctx.fillStyle = '#546862';
+      ctx.fillText(dateLabel(day), labelX(i), height - 7);
     }
-    if (value == null) return;
-    ctx.fillStyle = index === i ? '#0b503e' : '#49a584';
+    if (value == null || (columns && i === index)) return;
+    ctx.fillStyle = '#389d81';
     if (columns) {
-      const w = Math.min(36, Math.max(1, step * 0.65));
+      const w = Math.min(34, Math.max(1, step * 0.68));
       ctx.beginPath();
-      ctx.roundRect(x(i) - w / 2, y(value), w, y(0) - y(value), [3, 3, 0, 0]);
+      ctx.roundRect(x(i) - w / 2, y(value), w, y(0) - y(value), [4, 4, 0, 0]);
       ctx.fill();
     } else {
       const previous = points[i - 1];
@@ -81,10 +88,26 @@ export function plot(canvas, points, index, columns, perShot = false) {
         ctx.stroke();
       }
       ctx.beginPath();
-      ctx.arc(x(i), y(value), i === index ? 5 : 2.5, 0, Math.PI * 2);
+      ctx.arc(x(i), y(value), 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
   });
+  ctx.fillStyle = '#075941';
+  ctx.font = '600 12px system-ui';
+  ctx.fillText(dateLabel(points[index].day), labelX(index), height - 7);
+  const value = points[index].value;
+  if (value == null) return;
+  ctx.beginPath();
+  if (columns && value > 0) {
+    const w = Math.min(34, Math.max(3, step * 0.68));
+    ctx.roundRect(selected - w / 2, y(value), w, y(0) - y(value), [4, 4, 0, 0]);
+    ctx.fill();
+  } else {
+    ctx.arc(selected, y(value), 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'white';
+    ctx.stroke();
+  }
 }
 
 export function dashboard({ $, element, button, entry, records, show, taste, title, details, go, report: openReport }) {
@@ -103,9 +126,17 @@ export function dashboard({ $, element, button, entry, records, show, taste, tit
     const action = $('#point');
     action.hidden = !current;
     action.disabled = !current?.rows.length;
+    const date = action.querySelector('span');
+    const value = action.querySelector('strong');
     if (current) {
-      action.textContent = current.day + ' · ' + fmt(current.value, '', 2) + ' （' + current.rows.length + ' 杯）';
+      const count = series.value === 'count' ? '' : ' · ' + current.rows.length + ' 杯';
+      date.textContent = current.day + count;
+      value.textContent = dailyValue(series.value, current.value);
       action.onclick = () => records(current.day + (series.value === 'spread' ? ' 滚动样本' : ''), current.rows);
+    } else {
+      date.textContent = '当前范围内暂无可用数据';
+      value.textContent = '';
+      action.onclick = null;
     }
     plot(canvas, points, index, ['count', 'dose_g'].includes(series.value));
   }
@@ -116,7 +147,7 @@ export function dashboard({ $, element, button, entry, records, show, taste, tit
     const rows = recipe.hidden ? selected : selected.filter(row => row.recipe === recipe.value);
     points = daily(rows, metric, data.today, days);
     const used = rows.filter(row => row.day && (metric === 'count' || Number.isFinite(row[recipe.hidden ? metric : 'duration_seconds'])));
-    const coverage = ['样本 ' + used.length + ' / ' + rows.length];
+    const coverage = [used.length === rows.length ? used.length + ' 杯样本' : '样本 ' + used.length + ' / ' + rows.length + ' 杯'];
     if (!days) coverage.push('仅列有数据的日期');
     if (metric === 'dose_g' || metric === 'ratio') {
       const n = origin => used.filter(row => row.dose_source === origin).length;
@@ -128,14 +159,17 @@ export function dashboard({ $, element, button, entry, records, show, taste, tit
   }
 
   function locate(event) {
-    point(Math.floor((event.offsetX - 42) / (canvas.clientWidth - 56) * points.length));
+    const next = Math.floor((event.offsetX - 42) / (canvas.clientWidth - 56) * points.length);
+    if (next !== index) point(next);
   }
   canvas.onpointermove = locate;
   canvas.onclick = event => { locate(event); $('#point').click(); };
   canvas.onkeydown = event => {
     if (event.key === 'Enter') $('#point').click();
-    if (event.key === 'ArrowRight') point(index + 1);
-    if (event.key === 'ArrowLeft') point(index - 1);
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      point(index + (event.key === 'ArrowRight' ? 1 : -1));
+    }
   };
   new ResizeObserver(() => point(index)).observe(canvas);
   series.onchange = recipe.onchange = trend;
@@ -143,18 +177,25 @@ export function dashboard({ $, element, button, entry, records, show, taste, tit
   function totals(rows, queue) {
     const target = $('#totals');
     target.replaceChildren();
-    function tile(label, items, action = () => records(label, items)) {
+    function tile(label, items, base, action = () => records(label, items)) {
       const tile = button('', action);
       tile.append(element('small', label), element('strong', items.length));
+      if (base?.length) {
+        const share = fmt(100 * items.length / base.length, '%');
+        const description = '占' + (base === rows ? '萃取记录' : '有效样本') + '的 ' + share;
+        tile.title = description;
+        tile.setAttribute('aria-label', label + ' ' + items.length + ' 杯，' + description);
+        tile.append(element('span', share));
+      }
       tile.disabled = !items.length;
       target.append(tile);
     }
     tile('萃取记录', rows);
-    tile('有效样本', selected);
-    tile('需关注', selected.filter(row => row.attention));
-    tile('已评分', selected.filter(row => row.rating != null));
-    tile('待品饮', queue, () => $('#allTastes').click());
-    tile('缺少批次', selected.filter(row => !row.batch), () => {
+    tile('有效样本', selected, rows);
+    tile('需关注', selected.filter(row => row.attention), selected);
+    tile('已评分', selected.filter(row => row.rating != null), selected);
+    tile('待品饮', queue, selected, () => $('#allTastes').click());
+    tile('缺少批次', selected.filter(row => !row.batch), selected, () => {
       $('#scopePick').value = 'unknown';
       $('#fromDay').value = days ? new Date(Date.parse(data.today) - (days - 1) * 86400000).toISOString().slice(0, 10) : '';
       $('#toDay').value = days ? data.today : '';
