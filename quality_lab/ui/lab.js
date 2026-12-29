@@ -1,6 +1,8 @@
 import { date, fmt } from './findings.js';
 import { focusInterval, showCurve } from './chart.js';
 import { showComparison } from './stats.js';
+import { satisfaction, nextActions, preferences, preferenceFields, matchesPrevious, previousLabel, comparisonKeys, stalePreference, staleLabel,
+  tastingLabel, mergeFeedback, setupButton, discardStaleSetup } from './feedback.js';
 
 const $ = selector => document.querySelector(selector);
 const metrics = {
@@ -100,7 +102,7 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
   const beanForm = $('#beanForm');
   const quickForm = $('#quickForm');
   const seen = new Set();
-  let book, quickShot, busy = false;
+  let book, quickShot, copiedSetup, quickRating, oldPreference, busy = false;
   let goldenRequest = 0, queueRequest = 0, refreshRequest = 0;
   for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => button.closest('dialog').close();
   for (const dialog of [quick, library]) dialog.oncancel = event => { if (busy) event.preventDefault(); };
@@ -124,7 +126,7 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
       if (!queue.open || token !== queueRequest) return;
       $('#queueSummary').textContent = scan
         ? '共 ' + result.total + ' 杯 · 需关注 ' + result.attention + ' 杯 · 基线不足 ' + result.collecting + ' 杯 · 跳过 ' + result.skipped + ' 杯。下方列出有提示的记录。'
-        : result.items.length ? result.items.length + ' 杯尚未评分，选择一杯记录口感。' : '已完成全部可用品饮。';
+        : result.items.length ? result.items.length + ' 杯待品饮，选择一杯记录口感。' : '已完成全部可用品饮。';
       for (const row of result.items) {
         const title = scan ? statuses[row.status] + ' · ' + date(row.shot_timestamp) : row.lot || row.coffee || row.profile_display;
         const detail = scan ? row.profile + ' · ' + row.events.map(describe).join('；') : information(row);
@@ -158,6 +160,12 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     if (item) await openQuick(item.source_shot_id, queueData.source_instance);
   }
 
+  function clearOldPreference() {
+    oldPreference = undefined;
+    $('#quickOldPreference').hidden = true;
+  }
+  $('#quickOldPreference button').onclick = clearOldPreference;
+
   function choices(parent, values, selected, multiple = false) {
     const group = $(parent);
     group.replaceChildren();
@@ -171,40 +179,64 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
         const active = button.getAttribute('aria-pressed') === 'true';
         if (!multiple) for (const option of group.children) option.setAttribute('aria-pressed', false);
         button.setAttribute('aria-pressed', !active);
-        if (parent === '#quickScores') {
-          $('#saveQuick').disabled = active;
-          $('#quickValue').textContent = active ? '未评分' : key + ' / 10';
-        }
+        if (parent === '#quickScores') quickRating = active ? null : Number(key);
+        if (parent === '#quickPreference') clearOldPreference();
+        quickStatus();
       };
       group.append(button);
     }
   }
 
+  function quickStatus() {
+    $('#quickValue').textContent = quickRating == null ? '未评分' : quickRating + ' / 10';
+    $('#saveQuick').disabled = quickRating == null && !$('#quickSatisfaction [aria-pressed=true]');
+  }
+
   function quickValues() {
     const selected = group => Array.from($(group).querySelectorAll('[aria-pressed=true]'), button => button.dataset.value);
-    const [rating] = selected('#quickScores');
     const [repeat] = selected('#quickRepeat');
     const draft = { ...quickShot.review, state: 'accepted' };
-    if (rating !== undefined) draft.rating = Number(rating);
+    if (quickRating != null) draft.rating = quickRating;
     else delete draft.rating;
+    for (const [field, selector] of [['satisfaction', '#quickSatisfaction'], ['next_action', '#quickNext']]) {
+      const [choice] = selected(selector);
+      if (choice) draft[field] = choice;
+      else delete draft[field];
+    }
+    const [preference] = selected('#quickPreference');
+    for (const key of comparisonKeys) delete draft[key];
+    Object.assign(draft, oldPreference || preferenceFields(preference, quickShot.session.previous));
     const taste = selected('#quickPalate');
     if (taste.length) draft.palate = taste;
     else delete draft.palate;
     if (repeat != null) draft.repeat = repeat === 'true';
     else delete draft.repeat;
     for (const [key, value] of new FormData(quickForm)) {
-      if (value.trim()) draft[key] = value.trim();
+      if (value.trim()) draft[key] = key === 'dose_g' ? Number(value) : value.trim();
       else delete draft[key];
     }
     return draft;
   }
 
-  function showQuick(view, review) {
+  function showQuick(view, review, copy) {
     quickShot = view;
+    quickRating = review.rating;
+    copiedSetup = copy;
     seen.add(view.current_revision_id);
     $('#quickInfo').textContent = information({ ...view, ...view.metrics, lot: view.bean.name || view.bean.batch });
-    $('#quickValue').textContent = review.rating == null ? '未评分' : review.rating + ' / 10';
-    $('#saveQuick').disabled = review.rating == null;
+    const { previous, position, count } = view.session;
+    const events = Object.values(view.checkup).flatMap(item => item.events || []);
+    $('#quickCheck').textContent = [position && '会话第 ' + position + ' / ' + count + ' 杯',
+      events.length ? '体检提示 · ' + describe(events[0]) : '压力 ' + fmt(view.checkup.pressure?.value, ' bar')
+        + ' · 流量 ' + fmt(view.checkup.flow?.value, ' mL/s', 2)].filter(Boolean).join(' · ');
+    choices('#quickSatisfaction', satisfaction, review.satisfaction);
+    choices('#quickNext', nextActions, review.next_action);
+    oldPreference = stalePreference(review, previous);
+    $('#quickOldPreference').hidden = !oldPreference;
+    if (oldPreference) $('#quickOldPreference span').textContent = staleLabel(oldPreference);
+    $('#quickCompare').hidden = !previous;
+    $('#quickCompare small').textContent = previousLabel(previous);
+    choices('#quickPreference', preferences, matchesPrevious(review, previous) ? review.preference : null);
     $('#quickError').hidden = $('#retryQuick').hidden = true;
     choices('#quickScores', Array.from({ length: 11 }, (_, i) => i), review.rating);
     choices('#quickPalate', palate, review.palate, true);
@@ -213,6 +245,12 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
       input.value = review[input.name] ?? '';
       input.placeholder = view.bean[input.name === 'coffee_batch' ? 'batch' : input.name] || '未记录';
     }
+    $('#quickMore').open = !!copy || review.rating != null;
+    setupButton($('#quickSetup'), quickForm, view, applied => {
+      copiedSetup = applied;
+      $('#quickMore').open = true;
+    });
+    quickStatus();
   }
 
   async function openQuick(id, source, linked) {
@@ -221,11 +259,10 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     try {
       const view = linked || await request(reviewUrl(id));
       if (!ready() || document.querySelector('dialog[open]')) return;
-      if (view.source_instance !== source || view.source_shot_id !== id || !view.bean.eligible || view.review?.rating != null) {
+      if (view.source_instance !== source || view.source_shot_id !== id || !view.bean.eligible || tastingLabel(view.review)) {
         throw new Error('这杯已更新，请刷新待品饮列表。');
       }
       showQuick(view, view.review || {});
-      $('#quick details').open = false;
       quick.showModal();
       return true;
     } catch (error) { notify(error.message); }
@@ -238,15 +275,13 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     try {
       const next = await request(reviewUrl(quickShot.source_shot_id));
       if (next.source_instance !== quickShot.source_instance || !next.bean.eligible) throw new Error('当前记录已不可用，请稍后核对。');
-      const merged = { ...next.review };
-      for (const key of ['rating', 'repeat', 'palate', 'grinder', 'grind_setting', 'coffee_batch']) {
-        if (JSON.stringify(draft[key]) === JSON.stringify(quickShot.review?.[key])) continue;
-        if (key in draft) merged[key] = draft[key];
-        else delete merged[key];
-      }
-      showQuick(next, merged);
+      const stale = discardStaleSetup(copiedSetup, draft, next);
+      const changed = draft.preference && !matchesPrevious(draft, next.session.previous);
+      const merged = mergeFeedback(quickShot.review || {}, draft, next);
+      showQuick(next, merged, stale ? undefined : copiedSetup);
       $('#quickError').hidden = false;
-      $('#quickError').textContent = '最新版评分 ' + fmt(next.review?.rating, ' 分') + '，已保留本次输入，请核对再保存。';
+      $('#quickError').textContent = (changed ? '上一杯已变化，请重新核对偏好。' : '')
+        + (stale ? '已移除过期的会话建议。' : '') + '已加载最新版，请核对再保存。';
     } catch (error) { $('#quickError').textContent = error.message; }
     finally { lockForm(quickForm, false); }
   };
@@ -256,9 +291,9 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     if (busy || $('#saveQuick').disabled) return;
     lockForm(quickForm, true);
     try {
-      await writeReview(quickShot, quickValues());
+      await writeReview(quickShot, quickValues(), copiedSetup?.token);
       quick.close();
-      notify('品饮评分已保存');
+      notify('品饮反馈已保存');
       await refresh(quickShot.source_shot_id);
     } catch (error) {
       $('#quickError').hidden = false;

@@ -193,7 +193,7 @@ export function dashboard({ $, element, button, entry, records, show, taste, tit
     tile('萃取记录', rows);
     tile('有效样本', selected, rows);
     tile('需关注', selected.filter(row => row.attention), selected);
-    tile('已评分', selected.filter(row => row.rating != null), selected);
+    tile('已品饮', selected.filter(row => row.rating != null || row.satisfaction), selected);
     tile('待品饮', queue, selected, () => $('#allTastes').click());
     tile('缺少批次', selected.filter(row => !row.batch), selected, () => {
       $('#scopePick').value = 'unknown';

@@ -48,7 +48,11 @@ function reset() {
   draw();
 }
 
-export function focusInterval(event) {
+export function focusInterval(event, channels = []) {
+  for (const key of channels) {
+    if (available(key)) active.add(key);
+  }
+  if (channels.length) updateLegend();
   selectedEvent = event;
   start = Math.max(0, event.start - 2);
   end = Math.min(duration, event.end + 2);

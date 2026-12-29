@@ -3,10 +3,12 @@ import { dashboard } from './dashboard.js';
 import { organizer } from './organize.js';
 import { experiments } from './trials.js';
 import { learning } from './learning.js';
+import { sessions } from './sessions.js';
+import { tastingLabel } from './feedback.js';
 
 const $ = selector => document.querySelector(selector);
-const titles = { overview: '萃取总览', learning: '学习中心', organize: '批量整理', trials: '调参实验' };
-const endpoints = { organize: 'batches', trials: 'experiments', learning: 'learning' };
+const titles = { overview: '萃取总览', sessions: '萃取会话', learning: '学习中心', organize: '批量整理', trials: '调参实验' };
+const endpoints = { organize: 'batches', trials: 'experiments', sessions: 'experiments', learning: 'learning' };
 const labels = { pending: '未标注', accepted: '已标注', excluded: '已排除', stale: '待复核' };
 const origins = { manual: '手填', target: '同目标', annotation: '源注释' };
 
@@ -20,8 +22,9 @@ function title(row) {
 
 function details(row) {
   const dose = row.dose_g == null ? null : fmt(row.dose_g, ' g') + '（' + origins[row.dose_source] + '）';
-  return [labels[row.state], row.batch, row.grinder || '未知磨豆机', row.setting, dose,
-    fmt(row.yield_g, ' g'), fmt(row.duration_seconds, ' s'), row.rating != null && fmt(row.rating, ' 分')].filter(Boolean).join(' · ');
+  const dial = row.setting && (row.inferred_grind ? '默认刻度 ' : '刻度 ') + row.setting;
+  return [labels[row.state], row.batch, row.grinder || '未知磨豆机', dial, dose,
+    fmt(row.yield_g, ' g'), fmt(row.duration_seconds, ' s'), tastingLabel(row)].filter(Boolean).join(' · ');
 }
 
 function matches(row, search) {
@@ -149,6 +152,7 @@ export function createWorkspace({ request, reviewUrl, element, notify, ready, so
     openTrials: () => { display('trials'); return refresh(); } };
   const pages = { overview: dashboard(shared), learning: learning(shared), organize: organizer(shared),
     trials: experiments(shared) };
+  pages.sessions = sessions(shared, pages.trials.choose);
   for (const tab of document.querySelectorAll('[data-page]')) tab.onclick = () => go(tab.dataset.page);
   $('#reloadHub').onclick = refresh;
   $('#goBeans').onclick = $('#editBag').onclick = () => $('#beans').click();

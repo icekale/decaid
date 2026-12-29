@@ -21,6 +21,7 @@
     <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10"/><path d="M6 23h4c4 0 4-14 8-14s3 18 7 18c2 0 2-5 5-5"/></svg>Quality Lab</div>
     <nav id="sections" aria-label="工作台">
       <button data-page="overview" aria-current="page">总览</button>
+      <button data-page="sessions">会话</button>
       <button data-page="learning">学习</button>
       <button data-page="history">萃取历史</button>
       <button data-page="organize">批量整理</button>
@@ -45,6 +46,18 @@
       <button id="reloadHub"><svg aria-hidden="true"><use href="#syncIcon"/></svg>刷新</button>
     </div>
     <p id="hubStatus" role="status">正在读取萃取记录…</p>
+    <section id="sessions" hidden>
+      <div class="bar">
+        <form id="sessionSettings" class="pair">
+          <label>同配方间隔 ≤ <input id="sessionGap" type="number" required min="1" max="1440"> 分钟</label>
+          <button>更新分组</button>
+        </form>
+        <button id="sessionBeans" class="link">管理豆档案</button>
+      </div>
+      <p id="sessionCount" class="small"></p>
+      <div id="sessionList"></div>
+      <button id="moreSessions">显示更早会话</button>
+    </section>
     <section id="overview" hidden>
       <div id="totals"></div>
       <div class="dashgrid">
@@ -61,7 +74,7 @@
           <div class="bar"><small id="coverage"></small><button class="link" id="point" hidden><span></span><strong></strong><svg aria-hidden="true"><use href="#arrow"/></svg></button></div>
         </section>
         <section class="card" id="bag"><div class="bar"><h2>当前咖啡豆</h2><button class="link" id="editBag">管理档案</button></div><div></div></section>
-        <section class="card"><div class="bar"><h2>最近萃取</h2><div class="pair"><button class="link" id="latestReport">最新报告</button><button class="link" id="showAll">查看记录</button></div></div><div class="labList" id="recent"></div></section>
+        <section class="card"><div class="bar"><h2>最近萃取</h2><div class="pair"><button class="link" id="latestReport">最新体检</button><button class="link" id="showAll">查看记录</button></div></div><div class="labList" id="recent"></div></section>
         <section class="card"><div class="bar"><h2>优先品饮</h2><button class="link" id="allTastes">待品饮</button></div><div class="labList" id="shortlist"></div></section>
         <section class="card"><div class="bar"><h2>配方使用</h2><button class="link" id="recipeTrends">查看配方趋势</button></div><div class="distribution" id="recipes"></div></section>
         <section class="card"><h2>异常类型</h2><div class="distribution" id="events"></div></section>
@@ -294,6 +307,13 @@
         <fieldset id="fields">
           <div id="decision" class="options"></div>
           <small id="pick">请先选择是否纳入分析</small>
+          <b>满意度</b><div id="satisfaction" class="options feedback"></div>
+          <div id="previousChoice">
+            <small id="previousLabel"></small>
+            <div id="oldPreference" hidden><span></span> <button type="button" class="link">清除旧偏好</button></div>
+            <div id="preference" class="options feedback"></div>
+          </div>
+          <b>下一杯</b><div id="nextAction" class="options feedback"></div>
           <div class="bar"><label for="rating">总体评分</label><span><input type="number" name="rating" id="rating" step="any" min="0" max="10" placeholder="—"> / 10</span></div>
           <div id="scores" class="options"></div>
           <button type="button" id="useEnjoyment" hidden></button>
@@ -302,6 +322,7 @@
           <label class="goldCheck"><input type="checkbox" name="golden">收藏为黄金萃取</label>
           <details open><summary>感官评价 <small>1 – 5</small></summary><div id="sensory"></div></details>
           <details><summary>风味与萃取观察</summary><div id="tasting"></div></details>
+          <button id="useSetup" type="button" hidden></button>
           <details id="setupFields"><summary>咖啡豆与研磨</summary>
             <label>豆名或批次<input name="coffee_batch" list="lots" maxlength="120" placeholder="同一批次请用相同名称"></label>
             <div class="bar">
@@ -310,7 +331,7 @@
             </div>
             <small id="beanOrigin"></small>
           </details>
-          <details><summary>数据问题与实测值</summary><div id="qa"></div><div id="measurements"></div><small>纳入分析后，实测值在对比和基线中单独显示。未测请留空。</small></details>
+          <details id="measuredFields"><summary>数据问题与实测值</summary><div id="qa"></div><div id="measurements"></div><small>纳入分析后，实测值在对比和基线中单独显示。未测请留空。</small></details>
           <label class="note">品饮备注<textarea name="note" rows="3" maxlength="4000" placeholder="记录风味、口感或下一杯的调整…"></textarea></label>
         </fieldset>
         <details id="versions"><summary>标注历史 <small></small></summary><div></div></details>
@@ -350,17 +371,24 @@
     <form id="quickForm">
       <div class="bar"><h2 id="quickTitle">这杯喝起来怎么样？</h2><button type="button" data-close>稍后评价</button></div>
       <p id="quickInfo"></p>
-      <div class="bar"><b>总体评分</b><output id="quickValue">未评分</output></div>
-      <div id="quickScores" class="options"></div>
+      <p id="quickCheck"></p>
+      <b>满意度</b><div id="quickSatisfaction" class="options feedback"></div>
       <b>口感</b><div id="quickPalate" class="options tags"></div>
-      <div class="bar"><b>愿意复刻</b><div id="quickRepeat" class="options"></div></div>
-      <details><summary>咖啡豆与研磨</summary>
+      <div id="quickOldPreference" hidden><span></span> <button type="button" class="link">清除旧偏好</button></div>
+      <div id="quickCompare"><small></small><div id="quickPreference" class="options feedback"></div></div>
+      <b>下一杯</b><div id="quickNext" class="options feedback"></div>
+      <button type="button" id="quickSetup" hidden></button>
+      <details id="quickMore"><summary>更多选项 · 评分、复刻与研磨</summary>
+        <div class="bar"><b>总体评分</b><output id="quickValue">未评分</output></div>
+        <div id="quickScores" class="options"></div>
+        <div class="bar"><b>愿意复刻</b><div id="quickRepeat" class="options"></div></div>
         <label>豆批次<input name="coffee_batch" list="lots" maxlength="120"></label>
         <div class="bar"><label>磨豆机<input name="grinder" maxlength="120"></label><label>刻度<input name="grind_setting" maxlength="120"></label></div>
+        <label>实际粉量 g<input name="dose_g" type="number" min="0" max="1000" step="any" inputmode="decimal"></label>
       </details>
       <p role="alert" id="quickError" hidden></p>
       <button type="button" id="retryQuick" hidden>加载最新版并核对</button>
-      <button class="primary" id="saveQuick" disabled>保存评分并纳入分析</button>
+      <button class="primary" id="saveQuick" disabled>保存品饮并纳入分析</button>
     </form>
   </dialog>
   <dialog id="library" class="labDialog" aria-labelledby="libraryTitle">

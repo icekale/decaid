@@ -1,5 +1,6 @@
 import { adviceCopy, date, doseLabels, fmt, percent } from './findings.js';
 import { plot } from './dashboard.js';
+import { tastingLabel } from './feedback.js';
 
 const metrics = {
   duration: ['总时长', 's'], preinfusion: ['预浸泡', 's'], pouring: ['萃取段', 's'], pressurization: ['建压至 2 bar', 's'],
@@ -18,6 +19,15 @@ const changes = { collecting: '样本不足', observation: '仅观察', steady: 
 export const signed = (value, digits = 2) => (value >= 0.5 * 10 ** -digits ? '+' : '') + fmt(value, '', digits);
 const valueOf = (key, value) => fmt(value, ' ' + metrics[key][1], 2);
 const direction = item => ['rising', 'falling'].includes(item.status);
+const checkupChannels = { pressure: ['pressure'], flow: ['flow'], temperature: ['group_temperature'],
+  resistance: ['resistance'], consistency: ['pressure', 'flow'], data: ['weight'] };
+
+export function checkupInterval(view, key, event) {
+  if (event) return view.diagnostics.events.find(marker => marker.kind === event.kind
+    && marker.start === event.start && marker.end === event.end) || event;
+  const segment = key === 'resistance' && view.report.segments?.pouring;
+  return segment ? { start: segment[0], end: segment[1] } : { start: 0, end: view.curve.at(-1).time };
+}
 
 export function sameShot(expected, actual, source = expected.source_instance) {
   return source === actual.source_instance && expected.source_shot_id === actual.source_shot_id
@@ -68,16 +78,70 @@ export function createReport({ $, element, request, openComparison, reviewUrl, e
     return control;
   }
 
+  function checkup(view) {
+    const grid = element('div', null, 'checkup');
+    const labels = { pressure: '压力', flow: '流量', temperature: '冲煮头温度', resistance: '粉饼阻力',
+      consistency: '执行一致性', data: '数据完整度' };
+    for (const [key, title] of Object.entries(labels)) {
+      const item = view.checkup[key];
+      if (!item || item.status === 'ineligible') continue;
+      const block = element('section');
+      const header = element('div', null, 'bar');
+      const lines = [];
+      let value;
+      if (key === 'data') {
+        value = percent(item.coverage);
+        lines.push(item.frames + ' 帧 · ' + (item.complete ? '遥测完整' : '遥测不足'),
+          item.scale ? '秤覆盖率 ' + percent(item.scale_coverage) : '缺少秤数据');
+      } else {
+        const metric = key === 'consistency' ? 'duration' : key;
+        const display = n => valueOf(metric, n);
+        value = display(item.value);
+        if (key === 'consistency') {
+          value = percent(view.assessment.process_consistency.subscore);
+          if (item.value != null) lines.push('总时长 ' + display(item.value));
+        } else if (key === 'resistance') lines.push('萃取段压力 / 流量中位数');
+        else {
+          lines.push('波动 σ ' + display(item.stddev) + ' · 覆盖 ' + percent(item.coverage));
+          lines.push(item.mae == null ? '目标偏差不可用' : '平均绝对偏差 ' + display(item.mae));
+        }
+        if (item.status === 'ready' && item.delta != null) {
+          const basis = key === 'consistency' ? '时长较前 ' : '较前 ';
+          lines.push(basis + item.samples + ' 杯中位数 ' + signed(item.delta) + ' ' + metrics[metric][1]);
+        } else if (item.status === 'missing') lines.push('有效信号不足');
+        else if (changes[item.status]) lines.push('此前 ' + item.samples + ' 杯 · ' + changes[item.status]);
+      }
+      const focus = event => evidence(checkupInterval(view, key, event), checkupChannels[key]);
+      const link = button(title, () => focus(item.events[0]), 'link');
+      link.title = '查看' + title + '对应曲线';
+      header.append(view.curve.length > 1 ? link : element('b', title), element('strong', value));
+      block.append(header, ...lines.map(line => element('small', line)));
+      if (item.events.length) {
+        const alerts = element('div', null, 'reportAlerts');
+        for (const event of item.events) {
+          const label = fmt(event.start) + '–' + fmt(event.end, ' s') + '　' + describe(event);
+          alerts.append(button(label, () => focus(event)));
+        }
+        block.append(alerts);
+      }
+      grid.append(block);
+    }
+    body.append(grid);
+  }
+
   function summary(view) {
-    const { report, diagnostics, assessment } = view;
-    const { samples, rating, dose_g, dose_source, yield_g, segments } = report;
+    const { report, diagnostics } = view;
+    const { samples, dose_g, dose_source, yield_g, segments } = report;
     const title = diagnostics.events.length ? '发现 ' + diagnostics.events.length + ' 处需要核对的变化' : statuses[diagnostics.status];
     const headline = element('div', null, 'bar');
-    headline.append(element('h2', title), element('small', rating == null ? '未评分 · 口感待品饮' : '品饮 ' + rating + ' / 10'));
+    headline.append(element('h2', '本杯体检 · ' + title), element('small', tastingLabel(view.review) || '口感待品饮'));
     const facts = [dose_g && doseLabels[dose_source] + ' ' + fmt(dose_g, ' g', 2),
-      (view.metrics.manual_yield_g != null ? '实测液重 ' : '标注液重 ') + fmt(yield_g, ' g', 2),
-      '执行一致性 ' + percent(assessment.process_consistency.subscore)];
+      (view.metrics.manual_yield_g != null ? '实测液重 ' : '标注液重 ') + fmt(yield_g, ' g', 2)];
     body.append(headline, note(facts.filter(Boolean).join(' · ')));
+    checkup(view);
+    body.append(note('点击指标或提示查看曲线。执行一致性反映设定值跟踪情况。'));
+    const advice = adviceCopy(view.advice);
+    body.append(element('h2', '下一杯 · ' + advice.title), note(advice.detail));
     const { duration, preinfusion, pouring } = report.metrics;
     if (duration.delta != null && duration.samples >= diagnostics.minimum) {
       const stages = [['预浸泡', preinfusion], ['萃取段', pouring]]
@@ -88,17 +152,9 @@ export function createReport({ $, element, request, openComparison, reviewUrl, e
       body.append(element('p', '本杯用时 ' + fmt(duration.value, ' s', 2) + '，' + change + '。'
         + (stages.length ? '各阶段与历史中位数相比，' + stages.join('，') + '。' : '')));
     }
-    if (diagnostics.events.length) {
-      const alerts = element('div', null, 'reportAlerts');
-      for (const event of diagnostics.events) {
-        const label = fmt(event.start) + '–' + fmt(event.end, ' s') + '　' + describe(event);
-        alerts.append(button(label, () => evidence(event)));
-      }
-      body.append(alerts, note('点击定位曲线。布粉、研磨或称重等可能原因需在机器上确认。'));
-    }
     const scopeText = '同配方、同目标 · 此前 ' + samples + ' 杯';
     body.append(element('h2', scopeText));
-    if (samples < diagnostics.minimum) body.append(note('满 ' + diagnostics.minimum + ' 杯后判断历史偏离。'));
+    body.append(note('各项按有效杯数统计，满 ' + report.trend.observations + ' 杯可观察，满 ' + diagnostics.minimum + ' 杯后判断历史偏离。'));
     const table = element('table');
     const head = table.createTHead().insertRow();
     for (const label of ['指标', '本杯', '中位数', '差值', '杯数']) head.append(element('th', label));
@@ -116,8 +172,6 @@ export function createReport({ $, element, request, openComparison, reviewUrl, e
       }
     }
     body.append(table, note('粉饼阻力取萃取段压力与流量之比的中位数。液重偏差按源端标注计算。'));
-    const advice = adviceCopy(view.advice);
-    body.append(element('h2', '下一杯 · ' + advice.title), note(advice.detail));
   }
 
   async function similar(view) {
@@ -222,7 +276,10 @@ export function createReport({ $, element, request, openComparison, reviewUrl, e
     for (const tab of $('#shotReport .options').children) tab.setAttribute('aria-pressed', tab.dataset.report === section);
     body.replaceChildren();
     if (section === 'similar' && view.report.status !== 'refresh') similar(view);
-    else if (view.report.status !== 'ready') body.append(note(unavailable[view.report.status]));
+    else if (view.report.status !== 'ready') {
+      body.append(note(unavailable[view.report.status]));
+      if (section === 'summary' && view.report.status !== 'refresh') checkup(view);
+    }
     else if (section === 'trend') trend(view);
     else summary(view);
   }

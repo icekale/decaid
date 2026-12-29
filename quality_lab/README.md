@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.17.0)
+# Decaid Quality Lab (0.18.0)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -29,11 +29,16 @@ excluded and pending rows. Choose the desired review state before using an expor
 
 ## Shot reports, similar shots and drift
 
-Open **总览 → 最新报告** or **萃取历史 → 萃取报告**. Each review derives its report from
+Open **总览 → 最新体检** or **萃取历史 → 萃取报告**. Each review derives its report from
 the current source, telemetry and saved reviews, including existing history and newly synced shots.
 The first tab compares each measurement with up to 100 strictly earlier eligible extractions
 with matching profile title, steps and targets. Timestamps require an offset. Each metric shows
-its own sample count. Select a phase or diagnostic interval to inspect the underlying curve.
+its own sample count. **本杯体检** shows pressure, flow, group temperature, puck resistance,
+setpoint tracking and data completeness even before the first tasting. Select a card title or
+diagnostic interval to inspect the underlying curve. The completeness percentage covers
+timestamps, pressure, flow and group temperature. The scale has a separate coverage indicator.
+The checkup shows measurements immediately, marks 8–11 usable earlier values as observational
+and shows a difference from the historical median at 12. A signal gap stays visible.
 The tasting score comes from a local review. A missing score and a score of zero are distinct.
 
 **相似萃取** searches all dates on this source, including later shots. Choose one scope with
@@ -63,6 +68,23 @@ deviation. The mean flow floor is 0.3 mL/s. Missing values retain their place in
 in the per-shot spacing for the Theil–Sen slope, which must agree in direction. Confirm possible causes
 on the machine. See the [Phase 8 design](../doc/plans/archive/quality-lab-phase-8/design.md).
 
+## Brew sessions
+
+**会话** groups adjacent eligible shots from the same source by exact recipe and a configurable
+gap (default 30 minutes, inclusive). Times are compared in UTC. Shots with a missing offset
+or duplicate instant remain available in history. A tied instant breaks the sequence.
+Select **从这杯拆分**, **与前一组并入同一会话** or **恢复自动分组** to adjust a boundary.
+Manual boundaries apply while the two saved revisions are adjacent. The first shot's revision
+identifies the session setup, so merging uses the earlier group's setup.
+
+Select a registered batch and press **应用**. **填入会话建议** copies missing setup fields into
+the review draft for confirmation. The previous shot's recorded grinder and dial and manual
+dose take precedence over batch defaults when the batch matches. Check or edit the values
+before saving. Session summaries count comparable dial changes and satisfaction responses.
+Each row shows changes since the preceding shot and links to associated experiments. With no
+active experiment, **以末杯开始实验** selects the last shot as the baseline for a new trial.
+See the [Phase 9 design](../doc/plans/archive/quality-lab-phase-9/design.md).
+
 ## Overview, batch organization and experiments
 
 **总览** opens on all active history. Today and the last 7, 30 or 90 calendar days include
@@ -83,7 +105,7 @@ Review pressure, flow and resistance ranges before choosing a group. Dismissing 
 applies to the current tab. Select shots across pages and preview a fill or exclusion. An
 existing requested field skips the entire shot. Only pending shots can be excluded in bulk.
 Filling setup preserves review state and existing scores. **优先品饮** prioritizes recent
-unrated shots, deviations, unrepresented settings, golden shots and curves scoring at least
+shots awaiting feedback, deviations, unrepresented settings, golden shots and curves scoring at least
 90 against the latest golden reference within the same batch and recipe.
 
 In **调参实验**, choose a baseline or start from **调参建议**. Set one target, adjust the machine
@@ -288,12 +310,14 @@ extraction, recipe and batches of the same coffee. Each summary needs five obser
 per metric. Dial summaries show the most frequent setting for a single grinder, duration
 and rating show medians. Select the highest-rated shot to inspect its curve.
 
-**待品饮** lists eligible unrated shots. A visible workspace offers a quick card for a fresh
+**待品饮** lists eligible shots missing both satisfaction and a numeric rating. A visible workspace offers a quick card for a fresh
 unreviewed shot within 30 minutes at startup or after sync. **稍后评价** leaves it in the queue.
-**保存评分并纳入分析** explicitly saves a rating from 0 through 10 and optional palate tags,
-repeat preference or setup changes in one accepted review. Saving merges these fields into
-the loaded review. On a conflict, reload and check the draft before saving. The personal
-rating estimator uses the same label rules as the full editor.
+Choose a satisfaction level or open **更多选项** and select a 0–10 rating. **保存品饮并纳入分析**
+saves either or both, along with optional palate tags, a comparison with the previous shot,
+the intended next adjustment, repeat preference and setup. An explicit 0 counts as a rating.
+Only numeric ratings contribute to the personal rating estimator. A changed predecessor
+triggers a prompt to recheck the saved comparison. On a conflict, reload and check the draft
+before saving.
 
 **收藏为黄金萃取** marks an eligible accepted shot with a batch as a personal reference.
 Details compare the selected shot to the latest usable other favorite from the same source,
@@ -447,10 +471,11 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/` | Offline web workspace and same-origin static assets under `/ui/` |
 | GET | `/api/v1/history` | Filtered, paginated shot summaries and review counts |
 | GET | `/api/v1/diagnostics` | History counts and timestamped findings, attention first |
-| GET | `/api/v1/tastings` | Eligible unrated shots with recorded and manual weights, newest first |
+| GET | `/api/v1/tastings` | Eligible shots awaiting satisfaction or a rating, newest first |
 | GET | `/api/v1/learning` | Per-profile rating gate progress for the next shot and the reference shot, tuning conditions and data gaps |
 | GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
-| GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups and active bean |
+| GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups, sessions and active bean |
+| POST | `/api/v1/sessions` | Set the grouping gap, change a boundary or select a session batch |
 | GET, POST | `/api/v1/batches` | List operations or apply a previewed operation |
 | POST | `/api/v1/batches/preview` | Check shot identities and return eligible IDs, skipped reasons and token |
 | POST | `/api/v1/batches/undo` | Append compensating reviews for one operation |
@@ -458,7 +483,7 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | POST | `/api/v1/beans` | Save a batch and select or deactivate the current batch |
 | GET | `/api/v1/source-shots/{id}/golden` | Reference, similarity, channel and phase errors, duration differences, band and nearest shots |
 | GET | `/api/v1/source-shots/{id}/similar` | Optional `scope`, ranked matches with coverage, overlap and review identities |
-| GET | `/api/v1/source-shots/{id}/review` | Context, curve, features, rules, reviews, comparison metrics, baseline, report with trend evidence, estimate and adjustment advice |
+| GET | `/api/v1/source-shots/{id}/review` | Context, curve, features, rules, reviews, comparison metrics, baseline, report, checkup, session, estimate and adjustment advice |
 | POST | `/api/v1/source-shots/{id}/review` | Append a local review or clear the current review |
 | POST | `/api/v1/sync` | Start one sync and wait for its summary |
 | GET | `/api/v1/source-shots?limit=50&offset=0` | `total` and `items`, newest first. Limit ranges from 1 to 200. |
@@ -478,7 +503,9 @@ sync returns 200 with `status` set to `partial` and per-shot errors.
 
 Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
 bound to loopback. Source credentials are supplied to the Python client through its environment.
-The first launch upgrades v1–v4 to schema v5 and indexes existing revisions in one transaction. Schema v5 adds the notification baseline and outbox. Each existing source receives a baseline at upgrade, so its history is not notified.
+The first launch upgrades v1–v5 to schema v6 and indexes existing revisions in one transaction.
+Schema v6 adds local session settings, revision boundaries and batch selections. Existing
+reviews and notification baselines carry over. Older sources receive a baseline at upgrade.
 Back up the SQLite database before upgrading. To return to a previous release, restore its
 backup and matching image. Review responses now include `diagnostics`, `bean` and `golden_match`.
 
@@ -488,7 +515,13 @@ record with required `batch` and `name` fields and optional `roaster`, `process`
 `roast_date` (YYYY-MM-DD), `grinder`, `grind_setting` and numeric `dose` in grams. A stale version
 returns 409. The register and automatic links live in the local SQLite database. Exports
 include the review fields `golden` (boolean) and `palate` (list of `sour`, `bitter`, `thin`, `dry`,
-`balanced`). Refresh older browser tabs before editing full replacement reviews.
+`sweet`, `balanced`, `rich`). Refresh older browser tabs before editing full replacement reviews.
+
+For a session POST, include `source_instance` and the latest `sessions.token` as `token` from the
+overview. Use `action=gap` with integer `minutes` (1–1440), `split`, `merge` or `auto` with adjacent
+shot IDs `before` and `after` from `sessions.edges`, or `setup` with the group's first shot ID as
+`first` and the registered `batch` ID (null to clear). Reload the overview after each change.
+Conflicting edits return 409.
 
 History accepts `q` (coffee, roaster, batch, profile, grinder, setting or ID), `since` and `until`
 (inclusive recorded dates, YYYY-MM-DD), `min_rating`, `min_pressure` and `min_flow` (mean absolute
@@ -535,6 +568,13 @@ Single-shot writes accept a confirmed review (state `accepted` or `excluded`) or
 Only batch operations can store a pending review with setup fields. Optional fields for confirmed reviews include rating (0–10),
 repeat (boolean), six sensory values (integers 1–5), flavor, observation and data issue tags,
 manual dose and yield (g), TDS and EY (%) and a plain text note (up to 4,000 characters).
+Optional feedback fields include `satisfaction` (`unhappy`, `fair`, `happy`, `excellent`),
+`next_action` (`keep`, `finer`, `coarser`, `later`) and `preference` (`previous`, `same`, `current`,
+`unsure`). For a comparison, copy the ID and revision from `session.previous` into
+`review.previous_shot_id` and `review.previous_revision_id`. The server checks new and edited
+comparisons against the session and flags outdated references in `session.preference_stale`.
+When copying `session.suggestion` into a draft, include `session.setup_token` as the top-level
+`setup_token` on submission. Changed suggestions return 409.
 Optional `coffee_batch`, `grinder` and `grind_setting` are printable, nonblank strings up to
 120 characters. History search and exports include these local fields.
 See [field names, ranges and allowed tags](reviews.py). A changed shot or concurrent edit returns
