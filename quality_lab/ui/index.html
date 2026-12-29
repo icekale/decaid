@@ -21,6 +21,7 @@
     <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10"/><path d="M6 23h4c4 0 4-14 8-14s3 18 7 18c2 0 2-5 5-5"/></svg>Quality Lab</div>
     <nav id="sections" aria-label="工作台">
       <button data-page="overview" aria-current="page">总览</button>
+      <button data-page="learning">学习</button>
       <button data-page="history">萃取历史</button>
       <button data-page="organize">批量整理</button>
       <button data-page="trials">调参实验</button>
@@ -62,6 +63,9 @@
         <section class="card"><h2>异常类型</h2><div class="distribution" id="events"></div></section>
         <section class="card wide"><h2>同批次萃取稳定性</h2><p class="small">按配方和磨豆机分组，满 5 杯显示时长中位绝对偏差。</p><div class="labList" id="consistency"></div></section>
       </div>
+    </section>
+    <section id="learning" hidden aria-label="学习中心">
+      <div id="learningBody" class="learningGrid"></div>
     </section>
     <section id="organize" hidden>
       <div class="split">

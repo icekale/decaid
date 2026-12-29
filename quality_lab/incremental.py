@@ -4,8 +4,9 @@ import json
 import sqlite3
 import time
 from tempfile import TemporaryFile
-from typing import Any
+from typing import Any, Sequence
 
+from . import notify
 from .client import DecaidClient, DecaidClientError
 from .sync import reconcile, sync_lock
 from .time_utils import utc_now_iso
@@ -14,9 +15,10 @@ ID_CHECK_SECONDS = 300
 
 
 class IncrementalSync:
-    def __init__(self, client: DecaidClient, source: str):
+    def __init__(self, client: DecaidClient, source: str, destinations: Sequence[notify.Destination] = ()):
         self.client = client
         self.source = source
+        self.destinations = tuple(destinations)
         self.etag: str | None = None
         self.next_id_check = 0.0
 
@@ -32,10 +34,12 @@ class IncrementalSync:
                 if pending:
                     with TemporaryFile(mode="w+", encoding="utf-8") as staged, db:
                         summary = reconcile(db, self.client, self.source, pending, started_at,
-                                            utc_now_iso, staged, incremental=True)
+                                            utc_now_iso, staged, incremental=True, destinations=self.destinations)
                 self.next_id_check = time.monotonic() + ID_CHECK_SECONDS
             if summary["status"] == "ok":
                 self.etag = validator
+                if not notify.has_baseline(db, self.source):
+                    notify.establish_baseline(db, self.source, started_at)
             summary["not_modified"] = recent is None
             return summary
 

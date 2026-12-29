@@ -83,7 +83,8 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     connection = connect(config.db_path, config.timezone)
     try:
         init_db(connection)
-        summary = perform_sync(connection, client, config.source_id, confirm_deletions=args.confirm_deletions)
+        summary = perform_sync(connection, client, config.source_id, confirm_deletions=args.confirm_deletions,
+                               destinations=config.notify_destinations)
     except (SyncInProgress, sqlite3.Error, OSError) as exc:
         _print_error(str(exc))
         return 1

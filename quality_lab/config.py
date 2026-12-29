@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .notify import (BARK_DEFAULT_SERVER, MIN_SECRET_LENGTH, Destination, validate_notify_url,
+                     validate_ui_base_url)
 
 DEFAULT_SOURCE_ID = "decaid-local"
 DEFAULT_HOST = "127.0.0.1"
@@ -30,6 +34,9 @@ class Config:
     discovery_timeout_seconds: float = 0.5
     incremental_interval_seconds: int = 0
     timezone: str = "Asia/Shanghai"
+    ui_base_url: str | None = field(default=None, repr=False)
+    notify_destinations: tuple[Destination, ...] = field(default=(), repr=False)
+    notify_include_bean: bool = False
 
 
 def validate_api_token(token: str | None) -> str | None:
@@ -64,6 +71,62 @@ def parse_timeout(value: str | float | None) -> float:
     if timeout <= 0 or timeout > 30:
         raise ConfigError("QUALITY_LAB_DISCOVERY_TIMEOUT_SECONDS must be between 0 and 30")
     return timeout
+
+
+def _optional(env: Mapping[str, str], name: str) -> str | None:
+    value = env.get(name)
+    if value is None or value == "":
+        return None
+    if not value.strip():
+        raise ConfigError(f"{name} must not be blank")
+    return value
+
+
+def _flag(env: Mapping[str, str], name: str) -> bool:
+    value = (env.get(name) or "").strip().lower()
+    if value in ("", "0", "false"):
+        return False
+    if value in ("1", "true"):
+        return True
+    raise ConfigError(f"{name} must be true or false")
+
+
+def _notify_destinations(env: Mapping[str, str]) -> tuple[Destination, ...]:
+    destinations = []
+    webhook = _optional(env, "QUALITY_LAB_NOTIFY_WEBHOOK_URL")
+    if webhook:
+        secret = _optional(env, "QUALITY_LAB_NOTIFY_WEBHOOK_SECRET")
+        if secret is not None and (len(secret) < MIN_SECRET_LENGTH or secret != secret.strip()):
+            raise ConfigError(f"QUALITY_LAB_NOTIFY_WEBHOOK_SECRET must be at least {MIN_SECRET_LENGTH} characters "
+                              "without leading or trailing spaces")
+        destinations.append(Destination("webhook", _checked(webhook, "QUALITY_LAB_NOTIFY_WEBHOOK_URL"), secret))
+    bark_key = _optional(env, "QUALITY_LAB_NOTIFY_BARK_KEY")
+    if bark_key:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", bark_key):
+            raise ConfigError("QUALITY_LAB_NOTIFY_BARK_KEY has an invalid format")
+        server = _optional(env, "QUALITY_LAB_NOTIFY_BARK_SERVER") or BARK_DEFAULT_SERVER
+        destinations.append(Destination("bark", f"{_checked(server.rstrip('/'), 'QUALITY_LAB_NOTIFY_BARK_SERVER')}/{bark_key}"))
+    home_assistant = _optional(env, "QUALITY_LAB_NOTIFY_HOME_ASSISTANT_URL")
+    if home_assistant:
+        destinations.append(Destination("home_assistant", _checked(home_assistant, "QUALITY_LAB_NOTIFY_HOME_ASSISTANT_URL")))
+    return tuple(destinations)
+
+
+def _checked(value: str, name: str) -> str:
+    try:
+        return validate_notify_url(value, name)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
+def _ui_base_url(env: Mapping[str, str]) -> str | None:
+    value = _optional(env, "QUALITY_LAB_UI_BASE_URL")
+    if value is None:
+        return None
+    try:
+        return validate_ui_base_url(value, "QUALITY_LAB_UI_BASE_URL")
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _interval(env: Mapping[str, str], name: str) -> int:
@@ -136,4 +199,7 @@ def load_config(
         discovery_subnets=discovery_subnets,
         discovery_port=discovery_port,
         discovery_timeout_seconds=parse_timeout(env.get("QUALITY_LAB_DISCOVERY_TIMEOUT_SECONDS")),
+        ui_base_url=_ui_base_url(env),
+        notify_destinations=_notify_destinations(env),
+        notify_include_bean=_flag(env, "QUALITY_LAB_NOTIFY_INCLUDE_BEAN"),
     )

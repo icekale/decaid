@@ -44,7 +44,7 @@ def _vector(features: dict) -> tuple[float, ...] | None:
     return None
 
 
-def _history(db: sqlite3.Connection, shot: sqlite3.Row, before: datetime) -> tuple[list[Sample], int, int]:
+def history_samples(db: sqlite3.Connection, source: str, title: str, before: datetime) -> tuple[list[Sample], int, int]:
     rows = db.execute(
         """SELECT s.source_shot_id, s.shot_timestamp, s.state, s.rating, s.created_at, s.current_revision_id,
                   json_array_length(s.review_json, '$.issues') AS issues, f.features_json
@@ -57,7 +57,7 @@ def _history(db: sqlite3.Connection, shot: sqlite3.Row, before: datetime) -> tup
            WHERE s.source_instance = ? AND s.profile_title = ? AND s.soft_deleted_at IS NULL
              AND s.state != 'excluded' AND s.complete = 1 AND o.yield_status != 'invalid'
              AND (o.actual_yield IS NULL OR o.actual_yield > 0)""",
-        (EXTRACTOR_VERSION, shot["source_instance"], shot["profile_title"]),
+        (EXTRACTOR_VERSION, source, title),
     )
     samples = []
     stale = 0
@@ -159,25 +159,33 @@ def predict(db: sqlite3.Connection, shot: sqlite3.Row, review: dict, features: d
     target = _vector(features)
     if target is None:
         return dict(result, status="incomplete"), []
-    samples, stale, earlier = _history(db, shot, timestamp)
+    samples, stale, earlier = history_samples(db, shot["source_instance"], shot["profile_title"], timestamp)
     result.update(samples=len(samples), stale=stale, earlier=earlier)
     return _estimate(result, samples, target), samples
 
 
-def _estimate(result: dict, samples: list[Sample], target: tuple[float, ...]) -> dict:
+def progress(samples: list[Sample]) -> dict:
     if len(samples) < MIN_SAMPLES:
-        return dict(result, status="collecting")
+        return {"status": "collecting", "validation": None}
     if len({sample.rating for sample in samples}) == 1:
-        return dict(result, status="uniform")
-    validation = result["validation"] = _validate(samples)
+        return {"status": "uniform", "validation": None}
+    validation = _validate(samples)
     if validation["count"] < MIN_VALIDATION:
-        return dict(result, status="validating")
+        return {"status": "validating", "validation": validation}
     if not _reliable(validation):
-        return dict(result, status="weak")
+        return {"status": "weak", "validation": validation}
+    return {"status": "ready", "validation": validation}
+
+
+def _estimate(result: dict, samples: list[Sample], target: tuple[float, ...]) -> dict:
+    state = progress(samples)
+    if state["status"] != "ready":
+        return dict(result, status=state["status"], validation=state["validation"])
+    validation = state["validation"]
     neighbors = _nearest(samples, target)
     if not neighbors:
-        return dict(result, status="distant")
-    return dict(result, status="ready", score=_score(neighbors), neighbors=[
+        return dict(result, status="distant", validation=validation)
+    return dict(result, status="ready", validation=validation, score=_score(neighbors), neighbors=[
         {"source_shot_id": sample.shot_id, "shot_timestamp": sample.shot_timestamp, "rating": sample.rating}
         for sample in neighbors
     ])
