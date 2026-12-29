@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from quality_lab import golden
 from quality_lab.client import DecaidClient
 from quality_lab.sync import perform_sync
@@ -5,6 +7,7 @@ from test_api_cli import SOURCE, _json, api
 from test_insights import review_url
 from test_lab import espresso
 from test_prediction import label
+from test_reviews import _post
 
 
 def configured(i, seconds=20, **kwargs):
@@ -146,6 +149,29 @@ def test_drift_stops_at_batch_and_grinder_changes_and_missing_setup(api, db, fak
     for i in (13, 15, 17):
         assert len(report(base, i)["trend"]["points"]) == 1
     assert report(base, 16)["trend"]["metrics"]["duration"]["status"] == "observation"
+
+
+def test_similar_shares_normalized_dial_and_provenance_with_trends(api, db, fake_decaid):
+    base, _ = api
+    batch = {"batch": "B", "name": "Bourbon", "grinder": "K6", "grind_setting": "3,50"}
+    assert _post(base + "/api/v1/beans", {"source_instance": SOURCE, "expected_version": 0,
+                                         "active": "B", "batch": batch})[0] == 200
+    stamp = datetime.now(timezone.utc).isoformat()
+    fake_decaid.shots = {"0": configured(0), "1": configured(1), "2": espresso(2, stamp=stamp, batch=None)}
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    url = review_url(base, "0").removesuffix("review") + "similar"
+
+    def dials():
+        items = _json(url)[2]["items"]
+        for item in items:
+            point = report(base, item["source_shot_id"])["trend"]["points"][-1]
+            assert item["setting"] == point["setting"]
+            assert item["inferred_grind"] == point["inferred_grind"]
+        return {r["source_shot_id"]: (r["setting"], r["inferred_grind"]) for r in items}
+
+    assert dials() == {"1": ("3.5", False), "2": ("3.5", True)}
+    label(db, 2, None, grind_setting="0")
+    assert dials()["2"] == ("0", False)
 
 
 def test_similar_shortlist_is_bounded_and_ignores_missing_telemetry(api, db, fake_decaid):

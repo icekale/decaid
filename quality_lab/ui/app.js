@@ -1,5 +1,5 @@
 import { focusInterval, showCurve } from './chart.js';
-import { createReport, sameShot } from './report.js';
+import { checkComparison, createReport } from './report.js';
 import { showStats, showComparison } from './stats.js';
 import { adviceCopy, date, doseLabels, fmt, percent, predictionCopy } from './findings.js';
 import { answer } from './assistant.js';
@@ -435,9 +435,7 @@ async function compare(id, expected) {
       request(reviewUrl(id)), expected ? request(reviewUrl(selected.source_shot_id)) : selected,
     ]);
     if (generation !== comparisonRequest || view !== selected || mode !== 'compare') return;
-    if (other.source_instance !== view.source_instance) throw new Error('来源已变更，请刷新。');
-    if (expected && (!sameShot(selected, current) || !current.bean.eligible)) throw new Error('本杯已变化，请刷新报告。');
-    if (expected && (!sameShot(expected, other, selected.source_instance) || !other.bean.eligible)) throw new Error('对比杯已变化，请刷新报告。');
+    checkComparison(selected, current, expected, other);
     const selection = view.baseline.accepted_only ? '同配方最近纳入的一杯' : '同配方上一次有效萃取';
     label.textContent = [date(other.shot_timestamp), other.shot.workflow?.context?.coffeeName,
       other.profile_display, !pinnedId && selection].filter(Boolean).join(' · ');

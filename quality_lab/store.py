@@ -590,6 +590,8 @@ def review_detail(connection: sqlite3.Connection, source: str, shot_id: str,
     curve, skipped = review_curve(shot)
     review = reviews.current(connection, source, shot_id)
     assessment = evaluate(features)
+    target = features["targets"]["target_dose_weight"]
+    target_dose = target["value"] if target["valid"] else None
     estimate, samples = prediction.predict(connection, shot_row, review, features, assessment["data_completeness"]["complete"])
     bean = beans.detail(connection, source, shot_id)
     setup = advice.with_linked_batch(review["review"] or {}, bean["linked_batch"], bean["grinder"], bean["grind_setting"])
@@ -601,16 +603,14 @@ def review_detail(connection: sqlite3.Connection, source: str, shot_id: str,
     return {
         **dict(shot_row),
         "profile_display": display_name(shot_row["profile_title"]),
-        "dose_matches_target": bool(features["actual_dose_weight"] and
-                                    features["actual_dose_weight"] == features["targets"]["target_dose_weight"]["value"]),
+        "dose_matches_target": target_dose is not None and features["actual_dose_weight"] == target_dose,
         **insights.analyze(connection, source, shot_id, window, accepted_only),
         **review,
         "prediction": estimate,
         "bean": bean,
         "golden_match": reference,
         "diagnostics": diagnostics.analyze(connection, source, shot_row["current_revision_id"]),
-        "report": reports.analyze(connection, source, shot_row["current_revision_id"],
-                                  features["targets"]["target_dose_weight"]["value"]),
+        "report": reports.analyze(connection, source, shot_row["current_revision_id"], target_dose),
         "advice": advice.suggest(connection, shot, setup, features["actual_yield"], estimate["status"], samples),
         "history": reviews.events(connection, source, shot_id),
         "features": features,

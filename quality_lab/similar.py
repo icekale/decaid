@@ -7,7 +7,7 @@ from collections import OrderedDict
 from heapq import nsmallest
 from threading import Lock
 
-from . import golden, prediction
+from . import advice, golden, prediction
 from .features import EXTRACTOR_VERSION, FEATURE_SCHEMA_VERSION
 from .profiles import display_name
 
@@ -56,7 +56,7 @@ def _vector(row: sqlite3.Row) -> tuple | None:
 _QUERY = """
 SELECT s.source_instance, s.source_shot_id, s.current_revision_id, s.version, s.shot_timestamp, s.eligible,
        s.recipe, s.lot, s.mill, s.dial, s.rating, s.profile_title, s.duration_seconds, r.canonical_hash,
-       f.features_json
+       s.setting, s.review_json, f.features_json
 FROM lab_shots s JOIN source_shot_revisions r ON r.id=s.current_revision_id
 LEFT JOIN shot_features f ON f.source_instance=s.source_instance AND f.source_shot_id=s.source_shot_id
     AND f.feature_input_hash=r.feature_input_hash AND f.extractor_version=? AND json_valid(f.features_json)
@@ -99,7 +99,7 @@ def search(db: sqlite3.Connection, source: str, key: str, scope: str, cache: Gri
         if comparison is None:
             continue
         matches.append(dict(golden._identity(row), profile=display_name(row["profile_title"]),
-                            same_recipe=row["recipe"] == selected["recipe"], setting=row["dial"],
+                            same_recipe=row["recipe"] == selected["recipe"], **advice.dial_details(row),
                             duration=row["duration_seconds"], similarity=comparison["similarity"],
                             overlap=comparison["overlap"], coverage=comparison["coverage"],
                             phase_agreement=comparison["phase_agreement"]))

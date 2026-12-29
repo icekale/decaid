@@ -40,7 +40,8 @@ means and deviations, average group temperature, pouring duration and temperatur
 The golden curve comparator ranks up to five matches, requiring 60% time overlap and 80%
 paired coverage on each required channel. Similar-shot ranking adds the fraction of overlap
 with conflicting recorded phases to the distance. Phase agreement uses ticks with both phases
-known. Click a result to overlay it. The app rechecks both shots' source, revision, saved review
+known. Matches and trends share normalized dial values. The label **豆批次默认刻度** identifies
+an inferred batch default (`inferred_grind`). Click a result to overlay it. The app rechecks both shots' source, revision, saved review
 version and eligibility before drawing the comparison. **粉饼阻力** displays
 pressure divided by flow while pouring at 2 < pressure ≤ 16 bar and 0.5 < flow ≤ 15 mL/s.
 

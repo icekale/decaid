@@ -24,11 +24,22 @@ export function sameShot(expected, actual, source = expected.source_instance) {
     && expected.current_revision_id === actual.current_revision_id && expected.version === actual.version;
 }
 
+export function checkComparison(selected, current, expected, other) {
+  if (other.source_instance !== selected.source_instance) throw new Error('来源已变更，请刷新。');
+  if (!expected) return;
+  if (!sameShot(selected, current) || !current.bean.eligible) throw new Error('本杯已变化，请刷新报告。');
+  if (!sameShot(expected, other, selected.source_instance) || !other.bean.eligible) throw new Error('对比杯已变化，请刷新报告。');
+}
+
+export function dialLabel({ setting, inferred_grind }) {
+  return (inferred_grind ? '豆批次默认刻度 ' : '刻度 ') + (setting ?? '—');
+}
+
 export function trendNotes({ points, scope, mixed, ambiguous_time }) {
   const current = points.at(-1);
   const notes = [];
   if (scope === 'setup') {
-    notes.push([current.batch, current.grinder, '刻度 ' + current.setting,
+    notes.push([current.batch, current.grinder, dialLabel(current),
       doseLabels[current.dose_source] + ' ' + fmt(current.dose_g, ' g', 2)].join(' · '));
     if (mixed) notes.push('近期有不同设置或记录不全的萃取，仅统计与本杯设置一致的连续记录。');
   } else {
@@ -135,7 +146,7 @@ export function createReport({ $, element, request, openComparison, reviewUrl, e
         const control = button('', () => openComparison(row.source_shot_id, row));
         const line = element('span', null, 'bar');
         line.append(element('b', date(row.shot_timestamp)), element('strong', fmt(row.similarity, '%')));
-        control.append(line, element('span', [row.profile, fmt(row.duration, ' s'), '刻度 ' + (row.setting || '—'),
+        control.append(line, element('span', [row.profile, fmt(row.duration, ' s'), dialLabel(row),
           row.rating == null ? '未评分' : row.rating + ' 分'].join(' · ')));
         if (!row.same_recipe) control.append(element('span', '配方或目标不同，仅供参考', 'crossRecipe'));
         control.append(element('small', '时间重叠 ' + percent(row.overlap) + ' · 采样覆盖 ' + percent(row.coverage)
@@ -188,7 +199,7 @@ export function createReport({ $, element, request, openComparison, reviewUrl, e
         const control = button('', () => openComparison(p.source_shot_id, p));
         control.disabled = p === current;
         control.append(element('b', date(p.shot_timestamp) + ' · ' + valueOf(key, p[key]) + (p === current ? ' · 本杯' : '')),
-          element('small', [p.batch, p.grinder, p.setting && (p.inferred_grind ? '豆批次默认刻度 ' : '刻度 ') + p.setting,
+          element('small', [p.batch, p.grinder, p.setting && dialLabel(p),
             p.dose_g && doseLabels[p.dose_source] + ' ' + fmt(p.dose_g, ' g', 2)].filter(Boolean).join(' · ')));
         list.append(control);
       }

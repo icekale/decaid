@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from itertools import combinations
 from statistics import median
@@ -24,10 +23,7 @@ def _point(row: sqlite3.Row) -> dict:
     for key in REPORT_METRICS:
         if values[key] is not None and abs(values[key]) > 1e6:
             values[key] = None
-    dial = row["dial"]
-    inferred = bool(dial and not row["setting"] and not json.loads(row["review_json"] or "{}").get("grind_setting"))
-    return dict(item, values=values, utc=row["shot_timestamp_utc"], inferred_grind=inferred,
-                setting=advice._dial(dial.strip()) if dial else None)
+    return dict(item, values=values, utc=row["shot_timestamp_utc"], **advice.dial_details(row))
 
 
 def _setup(point: dict) -> tuple:
