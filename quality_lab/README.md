@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.20.0)
+# Decaid Quality Lab (0.20.1)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -284,13 +284,14 @@ See the [assistant design](../doc/plans/archive/quality-lab-phase-5/design.md).
 ### Cloud AI coach
 
 Cloud analysis and automatic reports start off. To enable the coach for one Decaid source,
-use a provider with an OpenAI-compatible HTTPS Chat Completions API. The model must support
+use a provider with an OpenAI-compatible Chat Completions API over HTTP or HTTPS. The model must support
 `max_tokens` and `response_format` with `type=json_object`. Follow-ups also use `tools`.
 
 1. Open **AI 设置**, check the current source and fill in **接口地址** and **API Key**.
-   Enter the HTTPS base through the API version, such as `https://openrouter.ai/api/v1`.
+   Enter the base URL through the API version, such as `https://openrouter.ai/api/v1`
+   or `http://192.168.1.10:8000/v1`.
    Quality Lab appends `/models` for the directory and `/chat/completions` for inference.
-   It sends the key as a bearer token. For remote access, use an authenticated HTTPS proxy.
+   HTTP sends the bearer token and request content in clear text. For remote access, use an authenticated HTTPS proxy.
 2. Choose **获取模型列表**. Type any part of the name or ID in the search field, then click
    a model or use the arrow keys and Enter. You can also enter the model ID directly.
    **选择模型** opens a saved list. **刷新列表** requests a new copy and keeps the last
@@ -490,7 +491,7 @@ write in the destination directory. Omitting `--output` writes the export to std
 | `QUALITY_LAB_NOTIFY_BARK_KEY` | Unset | Enables Bark. Letters, digits, `_` and `-` only. |
 | `QUALITY_LAB_NOTIFY_BARK_SERVER` | `https://api.day.app` | Bark server, HTTPS or a local network address. |
 | `QUALITY_LAB_NOTIFY_INCLUDE_BEAN` | `false` | Add batch, grinder, dial, coffee and roaster to notifications. |
-| `QUALITY_LAB_AI_BASE_URL` | `https://api.openai.com/v1` | Default OpenAI-compatible HTTPS API base. |
+| `QUALITY_LAB_AI_BASE_URL` | `https://api.openai.com/v1` | Default OpenAI-compatible HTTP or HTTPS API base. |
 | `QUALITY_LAB_AI_API_KEY` | Unset | Optional server default. A source can set its own address and key in the UI. |
 
 For hourly reconciliation set `QUALITY_LAB_SYNC_INTERVAL_SECONDS=3600` alongside the base URL or

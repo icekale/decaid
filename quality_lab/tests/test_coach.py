@@ -4,8 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
-from threading import Event
+from threading import Event, Thread
 
 import pytest
 
@@ -77,7 +78,7 @@ def test_v6_migration_keeps_saved_history_and_starts_off(db_path, fake_decaid):
         assert not db.execute('SELECT * FROM ai_jobs').fetchall()
 
 
-@pytest.mark.parametrize('bad', ['http://example.org', 'https://user:private@example.org/v1',
+@pytest.mark.parametrize('bad', ['ftp://example.org', 'https://user:private@example.org/v1',
                                  'https://example.org/hello?key=test', 'https://example.org:123456'])
 def test_environment_configuration(bad):
     with pytest.raises(ConfigError):
@@ -166,6 +167,7 @@ def test_web_credentials_work_without_restart_and_stay_private(api, db, db_path,
 
     monkeypatch.setattr(llm, 'send', send)
     update = dict(edit, provider_hash=saved['provider_hash'], version=1, api_key='', daily_limit=4)
+    assert _post(url + 'settings', dict(update, base_url='http://fixture.invalid/v1'))[0] == 409
     assert _post(url + 'settings', dict(update, base_url='https://other.invalid/v1'))[0] == 409
     assert _post(url + 'settings', dict(update, base_url='https://other.invalid/v1', enabled=False))[0] == 409
     assert _post(url + 'settings', update)[0] == 200
@@ -190,6 +192,89 @@ def test_failed_provider_save_rolls_back_credentials_and_settings(api, db, db_pa
     code, error = _post(url, edit)
     assert code == 503 and KEY not in str(error)
     assert _json(url)[2] == initial and not db.execute('SELECT * FROM ai_providers').fetchall()
+
+
+def test_existing_https_endpoint_keeps_its_saved_identity(cloud):
+    url, _, server = cloud
+    endpoint = 'HTTPS://fixture.invalid/v1'
+    config = load_config({'QUALITY_LAB_AI_BASE_URL': endpoint, 'QUALITY_LAB_AI_API_KEY': KEY})
+    server.config = replace(server.config, ai_base_url=config.ai_base_url)
+    prior = dict(SETTINGS, provider_hash=sha256_hex(endpoint), base_url='https://fixture.invalid/v1', api_key='')
+    assert _post(url + 'settings', prior)[0] == 200
+    saved = _json(url + 'settings')[2]
+    assert saved['enabled'] and saved['provider_hash'] == prior['provider_hash']
+
+
+def test_http_default_warns_without_logging_credentials_or_address(caplog):
+    config = load_config({'QUALITY_LAB_AI_BASE_URL': 'HTTP://[::1]:8000/ModelAPI/v1/', 'QUALITY_LAB_AI_API_KEY': KEY})
+    assert config.ai_base_url == 'http://[::1]:8000/ModelAPI/v1'
+    with QualityLabHTTPServer(config, ('127.0.0.1', 0)):
+        assert 'unencrypted HTTP' in caplog.text
+        assert KEY not in caplog.text and 'ModelAPI' not in caplog.text
+    caplog.clear()
+    with QualityLabHTTPServer(replace(config, ai_api_key=None), ('127.0.0.1', 0)):
+        assert not caplog.records
+    with QualityLabHTTPServer(replace(config, ai_base_url='https://example.org/v1'), ('127.0.0.1', 0)):
+        assert not caplog.records
+
+
+@pytest.mark.parametrize('scheme,port', [('http', 80), ('https', 443)])
+def test_ipv6_provider_uses_protocol_default_port(scheme, port, monkeypatch):
+    config = load_config({'QUALITY_LAB_AI_BASE_URL': f'{scheme}://[::1]/v1'})
+
+    def check_request(connection, method, path, body, headers):
+        assert (connection.host, connection.port) == ('::1', port)
+        assert method == 'GET' and path == '/v1/models'
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(llm.http.client.HTTPConnection, 'request', check_request)
+    with pytest.raises(ConnectionRefusedError):
+        llm._request(config, '/models', 1, 1024)
+
+
+def test_http_provider_models_and_connection(api):
+    requests = []
+
+    class Provider(BaseHTTPRequestHandler):
+        def reply(self, payload):
+            requests.append((self.command, self.path, self.headers.get('Authorization')))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(payload).encode())
+
+        def do_GET(self):
+            self.reply({'data': [{'id': SETTINGS['model']}]})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            self.reply(result({'ok': body['model'] == SETTINGS['model']}))
+
+    url = api[0] + '/api/v1/ai/'
+    with HTTPServer(('127.0.0.1', 0), Provider) as provider:
+        endpoint = f'http://127.0.0.1:{provider.server_port}/vendor/v1'
+        assert load_config({'QUALITY_LAB_AI_BASE_URL': endpoint + '/'}).ai_base_url == endpoint
+        initial = _json(url + 'settings')[2]
+        draft = dict(base_url=endpoint + '/', api_key=KEY, provider_hash=initial['provider_hash'])
+        thread = Thread(target=provider.serve_forever, kwargs={'poll_interval': 0.05})
+        thread.start()
+        try:
+            listing = dict(draft, source_instance=SOURCE, version=0, refresh=True)
+            code, catalog = _post(url + 'models', listing)
+            assert code == 200 and catalog['models'] == [{'id': SETTINGS['model'], 'name': ''}]
+            code, saved = _post(url + 'settings', dict(SETTINGS, **draft))
+            assert code == 200 and saved['base_url'] == endpoint
+            switch = dict(SETTINGS, provider_hash=saved['provider_hash'], version=1, api_key='',
+                          base_url=endpoint.replace('http:', 'https:'))
+            assert _post(url + 'settings', switch)[0] == 409
+            catalog_request = dict(listing, version=1, provider_hash=saved['provider_hash'], refresh=False)
+            assert _post(url + 'models', dict(catalog_request, base_url=switch['base_url']))[1]['models'] == []
+            assert _post(url + 'models', dict(catalog_request, base_url=endpoint.replace('http:', 'HTTP:')))[1] == catalog
+            assert _post(url + 'test', dict(source_instance=SOURCE, ai_version=1))[0] == 200
+        finally:
+            provider.shutdown()
+            thread.join()
+    assert requests == [('GET', '/vendor/v1/models', 'Bearer ' + KEY),
+                        ('POST', '/vendor/v1/chat/completions', 'Bearer ' + KEY)]
 
 
 def test_provider_models_preview_cache_and_isolation(cloud, db, monkeypatch):
@@ -266,8 +351,10 @@ def test_model_request_rejects_bad_or_stale_input_before_network(cloud, monkeypa
     monkeypatch.setattr(llm, '_request', lambda *a, **kw: pytest.fail('unexpected request'))
     draft = dict(source_instance=SOURCE, version=0, provider_hash=SETTINGS['provider_hash'],
                  base_url='https://fixture.invalid/v1', api_key='', refresh=True)
-    for bad in [{'api_key': 'bad\nheader'}, {'base_url': 'http://example.org'}, {'refresh': 'true'},
+    for bad in [{'api_key': 'bad\nheader'}, {'base_url': 'ftp://example.org'}, {'refresh': 'true'},
                 {'base_url': 'https://example.org/?key=x'}, {'base_url': 'https://name@example.org'},
+                {'base_url': 'http://example.org/?key=x'}, {'base_url': 'http://name@example.org'},
+                {'base_url': 'http://example.org/v1#fragment'}, {'base_url': 'http://example.org:0'},
                 {'source_instance': 'elsewhere'}, {'api_key': None}]:
         assert _post(url + 'models', dict(draft, **bad))[0] == 400
     assert _post(url + 'models', dict(draft, version=2))[0] == 409

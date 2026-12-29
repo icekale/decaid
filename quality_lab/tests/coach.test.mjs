@@ -66,6 +66,46 @@ test('retry recovers a failed settings load and changing the saved provider requ
   }
 });
 
+test('switching to HTTP requires a fresh key and shows how it will be sent', async () => {
+  const { $, coach } = setupForm(async () => ({ base_url: 'https://first.invalid/v1', enabled: true, configured: true }));
+  await coach.settings();
+  const address = $('#aiBaseUrl');
+  address.value = 'http://first.invalid/v1';
+  $('#aiForm').oninput({ target: address });
+  assert.equal($('#aiEnabled').checked, false);
+  assert.equal($('#aiKey').required, true);
+  assert.match($('#aiKeyHint').textContent, /重新填写/);
+  assert.match($('#aiKeyHint').textContent, /明文/);
+  address.value = 'https://first.invalid/v1';
+  $('#aiForm').oninput({ target: address });
+  assert.doesNotMatch($('#aiKeyHint').textContent, /明文/);
+});
+
+test('an existing uppercase HTTPS provider accepts the normalized scheme without losing the key', async () => {
+  const { $, coach } = setupForm(async () => ({ base_url: 'HTTPS://first.invalid/ModelAPI/v1', enabled: true, configured: true }));
+  await coach.settings();
+  const address = $('#aiBaseUrl');
+  assert.equal(address.value, 'https://first.invalid/ModelAPI/v1');
+  address.value = 'Https://first.invalid/ModelAPI/v1/';
+  $('#aiForm').oninput({ target: address });
+  assert.equal($('#aiEnabled').checked, true);
+  assert.equal($('#aiKey').required, false);
+});
+
+test('HTTP scheme casing keeps the same provider while switching to HTTPS requires a new key', async () => {
+  const { $, coach } = setupForm(async () => ({ base_url: 'http://[::1]:8000/v1', enabled: true, configured: true }));
+  await coach.settings();
+  const address = $('#aiBaseUrl');
+  address.value = 'HTTP://[::1]:8000/v1/';
+  $('#aiForm').oninput({ target: address });
+  assert.equal($('#aiEnabled').checked, true);
+  assert.equal($('#aiKey').required, false);
+  address.value = 'https://[::1]:8000/v1';
+  $('#aiForm').oninput({ target: address });
+  assert.equal($('#aiEnabled').checked, false);
+  assert.equal($('#aiKey').required, true);
+});
+
 test('model picker matches substrings of either name or ID and keeps manual entry available', () => {
   const models = [
     { id: 'openai/gpt-4.1', name: '通用模型' },
