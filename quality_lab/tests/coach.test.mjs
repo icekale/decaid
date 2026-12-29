@@ -1,6 +1,84 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shotRequest, createConversation } from '../ui/coach.js';
+import { shotRequest, createCoach, createConversation, filterModels } from '../ui/coach.js';
+
+function setupForm(request) {
+  const fields = new Map();
+  function $(selector) {
+    if (!fields.has(selector)) fields.set(selector, {
+      value: '', setAttribute() {}, removeAttribute() {}, replaceChildren() {}, addEventListener() {}, reportValidity: () => true,
+    });
+    return fields.get(selector);
+  }
+  const coach = createCoach({ $, request, onChange() {} });
+  return { $, coach };
+}
+
+test('entering the key first preserves it and requires confirmation before using a different address', async t => {
+  const state = { base_url: 'https://first.invalid/v1', enabled: false, configured: false };
+  const calls = [];
+  const { $, coach } = setupForm(async (_, options) => {
+    if (options) calls.push(JSON.parse(options.body));
+    return state;
+  });
+  await coach.settings();
+  const form = $('#aiForm');
+  $('#aiEnabled').checked = true;
+  $('#aiKey').value = 'draft-key';
+  form.oninput({ target: $('#aiKey') });
+  $('#aiBaseUrl').value = 'https://second.invalid/v1';
+  form.oninput({ target: $('#aiBaseUrl') });
+  assert.equal($('#aiKey').value, 'draft-key');
+  assert.equal($('#aiEnabled').checked, true);
+  const original = globalThis.confirm;
+  t.after(() => {
+    if (original === undefined) delete globalThis.confirm;
+    else globalThis.confirm = original;
+  });
+  globalThis.confirm = () => false;
+  $('#pickModel').onclick();
+  form.onsubmit({ preventDefault() {} });
+  assert.equal(calls.length, 0);
+  globalThis.confirm = message => message.includes('https://second.invalid/v1');
+  form.onsubmit({ preventDefault() {} });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].api_key, 'draft-key');
+  assert.equal(calls[0].base_url, 'https://second.invalid/v1');
+});
+
+test('retry recovers a failed settings load and changing the saved provider requires new consent', async () => {
+  let offline = true;
+  const { $, coach } = setupForm(async () => {
+    if (offline) throw new Error('offline');
+    return { base_url: 'https://first.invalid/v1', enabled: true, automatic: true, configured: true };
+  });
+  await coach.settings();
+  assert.equal($('#retryAI').hidden, false);
+  offline = false;
+  await $('#retryAI').onclick();
+  assert.equal($('#retryAI').hidden, true);
+  assert.equal($('#aiForm fieldset').disabled, false);
+  for (const base of ['https://first.invalid/v1/', 'https://second.invalid/v1']) {
+    $('#aiBaseUrl').value = base;
+    $('#aiForm').oninput({ target: $('#aiBaseUrl') });
+    assert.equal($('#aiEnabled').checked, base.endsWith('/'));
+    assert.equal($('#aiAuto').checked, base.endsWith('/'));
+  }
+});
+
+test('model picker matches substrings of either name or ID and keeps manual entry available', () => {
+  const models = [
+    { id: 'openai/gpt-4.1', name: '通用模型' },
+    { id: 'vendor/other:free', name: 'Coffee Chat' },
+    { id: 'a/fast' },
+  ];
+  assert.deepEqual(filterModels(models, ''), models);
+  assert.deepEqual(filterModels(models, ' PT-4 '), [models[0]]);
+  assert.deepEqual(filterModels(models, '模型'), [models[0]]);
+  assert.deepEqual(filterModels(models, 'fee c'), [models[1]]);
+  assert.deepEqual(filterModels(models, 'other:free'), [models[1]]);
+  assert.deepEqual(filterModels(models, 'manual'), []);
+});
 
 const view = {
   source_instance: 'lab', source_shot_id: '1', current_revision_id: 5, version: 3,

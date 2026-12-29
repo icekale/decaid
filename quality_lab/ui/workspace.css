@@ -110,7 +110,29 @@
 .compareTrial td:first-child, .compareTrial th:first-child { text-align: left; }
 .compareTrial .adjusted { background: var(--light); color: var(--green); font-weight: 650; }
 #shotReport { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; }
-#aiDialog fieldset { padding: 0; border: 0; min-width: 0; }
+#aiDialog fieldset { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); padding: 0; border: 0; min-width: 0; }
+#aiDialog summary { color: var(--muted); font-size: 13px; }
+#aiDialog small { line-height: 1.5; }
+#aiDialog label small { margin-left: 5px; }
+#aiDialog .aiRow { display: flex; gap: 7px; margin-top: 5px; }
+#aiDialog .aiRow input { margin: 0; }
+#aiDialog .aiRow button { flex-shrink: 0; }
+#aiKeyHint, #modelInfo:not(:empty), #noModels { display: block; margin-top: 5px; }
+#resetProvider { padding-block: 0; font-size: 12px; }
+#modelPicker { background: #f3f7f5; border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 8px; }
+#aiDialog #modelPicker .aiRow { margin-top: 0; }
+#modelOptions { max-height: min(210px, 26dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#modelOptions:not(:empty) { margin-top: 7px; }
+#modelOptions [role=option] { cursor: pointer; font-size: 13px; line-height: 1.5; padding: 9px; border-radius: 6px; }
+#modelOptions [role=option]:hover, #modelOptions [aria-selected=true] { background: var(--light); color: var(--green); }
+#modelOptions small { display: block; }
+.aiLimits { display: grid; grid-template-columns: 1fr 124px; gap: 12px; align-items: center; border-top: 1px solid var(--line); padding-top: 14px; }
+.aiLimits label + label { margin-top: 8px; }
+@media (max-width: 460px) {
+  .aiLimits { grid-template-columns: 1fr; }
+  #aiDialog .aiLimits > label { display: flex; gap: 10px; align-items: center; }
+  #aiDialog #aiLimit { width: 94px; margin: 0; }
+}
 #aiProvider, #chatPrivacy { overflow-wrap: anywhere; }
 #aiUsage { margin-bottom: 0; }
 #aiFeedback:empty { display: none; }

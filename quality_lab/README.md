@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.19.0)
+# Decaid Quality Lab (0.20.0)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -287,17 +287,28 @@ Cloud analysis and automatic reports start off. To enable the coach for one Deca
 use a provider with an OpenAI-compatible HTTPS Chat Completions API. The model must support
 `max_tokens` and `response_format` with `type=json_object`. Follow-ups also use `tools`.
 
-1. Set `QUALITY_LAB_AI_API_KEY` in the server environment. The default
-   `QUALITY_LAB_AI_BASE_URL` is `https://api.openai.com/v1`. For another provider, use its
-   HTTPS base URL through the API version. The server appends `/chat/completions` and sends
-   the key as a bearer token. The key stays in the server environment.
-2. Recreate the container after changing either value. From the repository root, run
-   `docker compose -f quality_lab/docker-compose.yml up -d --build --wait` with your usual
-   source and sync settings. For a Python installation, restart the service.
-3. Open **AI 设置** and check the provider host and source. Select **为当前来源启用云端 AI**,
-   enter the provider's model ID, set a daily limit and choose **保存设置**. Select **测试连接**
-   to test a synthetic JSON question. Generate a report and ask a follow-up to check the
-   model's evidence format and tool support. Changing the base URL requires renewed consent.
+1. Open **AI 设置**, check the current source and fill in **接口地址** and **API Key**.
+   Enter the HTTPS base through the API version, such as `https://openrouter.ai/api/v1`.
+   Quality Lab appends `/models` for the directory and `/chat/completions` for inference.
+   It sends the key as a bearer token. For remote access, use an authenticated HTTPS proxy.
+2. Choose **获取模型列表**. Type any part of the name or ID in the search field, then click
+   a model or use the arrow keys and Enter. You can also enter the model ID directly.
+   **选择模型** opens a saved list. **刷新列表** requests a new copy and keeps the last
+   successful list available on failure. The server caches up to eight lists per source,
+   matching the exact endpoint and credential. List requests use zero analysis calls.
+3. Select **为当前来源启用云端 AI**, set a daily limit and choose **保存设置**. The settings
+   take effect immediately. Choose **测试连接** to send a synthetic JSON question. Check
+   evidence formatting and tool support by generating a report and asking a follow-up.
+
+The server uses `QUALITY_LAB_AI_BASE_URL` and `QUALITY_LAB_AI_API_KEY` as optional defaults.
+Leave the key field empty to keep the configured key for the same address. If you entered a
+key before editing the address, confirm its destination when fetching or saving. Switching
+an enabled source to a different address requires a new key entry and fresh consent.
+**恢复默认接口** removes the source's
+saved key, model and cached lists, restores the server defaults and turns cloud AI off.
+The API returns only the key's configuration status. Web-entered keys are plaintext files
+in `<database>.ai-keys/` alongside SQLite, with directory mode 0700 and file mode 0600 on
+Linux. Protect this directory and back it up together with the database.
 
 Opening **萃取报告** checks the local cache. Choose **生成解读** on an eligible saved shot
 to request observations, possible causes, a next step and a tasting question in Chinese.
@@ -408,6 +419,8 @@ docker compose -f quality_lab/docker-compose.yml down
 Compose publishes only `127.0.0.1:8787`. The service runs as UID 10001 and keeps SQLite in the
 named volume `quality_lab_data` across container replacement and `down`. The API provides access
 to the complete shot records, including annotations, with no built-in authentication or TLS.
+Quality Lab trusts clients that can access its API to change AI settings, select a provider
+and use the configured credentials. Limit proxy access to trusted operators.
 
 ### Optional private access with Tailscale
 
@@ -477,8 +490,8 @@ write in the destination directory. Omitting `--output` writes the export to std
 | `QUALITY_LAB_NOTIFY_BARK_KEY` | Unset | Enables Bark. Letters, digits, `_` and `-` only. |
 | `QUALITY_LAB_NOTIFY_BARK_SERVER` | `https://api.day.app` | Bark server, HTTPS or a local network address. |
 | `QUALITY_LAB_NOTIFY_INCLUDE_BEAN` | `false` | Add batch, grinder, dial, coffee and roaster to notifications. |
-| `QUALITY_LAB_AI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible HTTPS API base. |
-| `QUALITY_LAB_AI_API_KEY` | Unset | Server-only API key. Empty keeps cloud AI unavailable. |
+| `QUALITY_LAB_AI_BASE_URL` | `https://api.openai.com/v1` | Default OpenAI-compatible HTTPS API base. |
+| `QUALITY_LAB_AI_API_KEY` | Unset | Optional server default. A source can set its own address and key in the UI. |
 
 For hourly reconciliation set `QUALITY_LAB_SYNC_INTERVAL_SECONDS=3600` alongside the base URL or
 discovery subnet before starting the service. Check `/health` for `last_sync.status` and the
@@ -525,8 +538,9 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/api/v1/learning` | Per-profile rating gate progress for the next shot and the reference shot, tuning conditions and data gaps |
 | GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
 | GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups, sessions and active bean |
-| GET | `/api/v1/ai/settings` | Current source, version, provider host, configuration status, model, options and daily usage |
-| POST | `/api/v1/ai/settings` | Save the source's consent, model and limits and return the updated settings |
+| GET | `/api/v1/ai/settings` | Current source, version, provider address, configuration status, model, options and daily usage |
+| POST | `/api/v1/ai/settings` | Save the source's provider, consent, model and limits and return the updated settings |
+| POST | `/api/v1/ai/models` | Read the local catalog or fetch and cache the provider's model directory |
 | POST | `/api/v1/ai/test` | Send a synthetic JSON question and return settings with updated usage |
 | POST | `/api/v1/ai/cached` | Look up a local report or return its pending state |
 | POST | `/api/v1/ai/report` | Read or generate a report with evidence for each section |
@@ -557,12 +571,20 @@ sync returns 200 with `status` set to `partial` and per-shot errors.
 
 ### AI requests
 
-Read settings for `source_instance`, `version`, `provider`, `provider_hash`, `configured`, `enabled`,
+Read settings for `source_instance`, `version`, `provider`, `base_url`, `custom_provider`, `provider_hash`, `configured`, `enabled`,
 `automatic`, `model`, `daily_limit`, `calls` and `tokens`. To save, POST the returned `source_instance`,
 `version` and `provider_hash` together with booleans `enabled` and `automatic`, a `model` ID (up to 128
-characters) and integer `daily_limit`. Reload settings after a provider change (409). Enabling
-AI requires the server key and a model ID. Automatic reports require
-AI to be enabled. Send `source_instance` and the returned `version` as `ai_version` to test.
+characters) and integer `daily_limit`. Optionally include both `base_url` and `api_key`. An empty
+key reuses a matching credential. To reset the source, omit both fields, send `reset_provider: true`
+and set both switches to false. Reload settings after a version or provider conflict (409).
+Enabling AI requires a key and model ID. Automatic reports require AI to be enabled.
+Send `source_instance` and the returned `version` as `ai_version` to test.
+
+For `models`, POST `source_instance`, `version`, `provider_hash`, `base_url`, `api_key` and boolean
+`refresh`. Use false to read SQLite only, or true to request the directory with draft settings.
+Public directories can be queried with an empty key. A successful result includes `models`
+(up to 5,000 distinct IDs with display names) and a UTC `fetched_at`. A cache miss returns
+an empty list and a null timestamp. Directory queries preserve the saved settings and consent.
 
 For `cached`, `report` and `chat`, include `ai_version` and the review's `source_instance`,
 `source_shot_id`, `current_revision_id` and `version`. Optional `window` (10, 30 or 100) and
@@ -576,12 +598,17 @@ invalid provider replies return 502.
 
 Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
 bound to loopback. Source credentials are supplied to the Python client through its environment.
-The first launch upgrades v1–v6 to schema v7 and indexes existing revisions in one transaction.
-Schema v7 adds source-specific AI settings, daily usage, a report cache and a queue for new
-shots. Cloud features start disabled. Existing reviews, session settings, batch selections and
-notification baselines carry over. Older sources receive a baseline at upgrade.
-Back up the SQLite database before upgrading. To return to a previous release, restore its
-backup and matching image. Review responses now include `diagnostics`, `bean` and `golden_match`.
+The first launch upgrades v1–v7 to schema v8 and indexes existing revisions in one transaction.
+Schema v8 adds source-specific provider references and a model directory cache. The upgrade
+preserves AI consent, daily usage, reports, queued work, reviews, session settings, batch
+selections and notification baselines. Older sources receive a baseline at upgrade.
+Review responses now include `diagnostics`, `bean` and `golden_match`.
+
+Back up SQLite and the Compose configuration before upgrading. The 0.19.0 image can open
+databases up to schema v7. To roll back from 0.20.0, stop Quality Lab, move the v8 database,
+its WAL and SHM files and the matching `.ai-keys` directory aside, then restore the complete
+pre-upgrade backup and start the 0.19.0 image. The restored database reflects the time of
+the backup. Keep any later annotations with the v8 copy.
 
 For a bean register POST, send `source_instance`, the register's `version` as `expected_version`,
 and `active` (a registered batch ID or null). An optional `batch` object creates or replaces a

@@ -70,7 +70,7 @@ def test_v6_migration_keeps_saved_history_and_starts_off(db_path, fake_decaid):
     with closing(store.connect(db_path)) as db:
         store.init_db(db)
         store.init_db(db)
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 7
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 8
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
         assert reviews.events(db, SOURCE, '1') == before
         assert not llm.settings(db, load_config({}), SOURCE)['enabled']
@@ -79,7 +79,7 @@ def test_v6_migration_keeps_saved_history_and_starts_off(db_path, fake_decaid):
 
 @pytest.mark.parametrize('bad', ['http://example.org', 'https://user:private@example.org/v1',
                                  'https://example.org/hello?key=test', 'https://example.org:123456'])
-def test_operator_only_configuration(bad):
+def test_environment_configuration(bad):
     with pytest.raises(ConfigError):
         load_config({'QUALITY_LAB_AI_BASE_URL': bad})
     with pytest.raises(ConfigError):
@@ -121,6 +121,187 @@ def test_consent_requires_the_endpoint_seen_when_opening_settings(cloud):
     assert current['provider_hash'] != old['provider_hash']
     assert _post(url + 'settings', dict(SETTINGS, provider_hash=current['provider_hash']))[0] == 200
     assert not calls
+
+
+def test_v7_upgrade_keeps_operator_consent_and_usage(db, db_path):
+    config = load_config({'QUALITY_LAB_DB': str(db_path), 'QUALITY_LAB_AI_API_KEY': KEY,
+                          'QUALITY_LAB_AI_BASE_URL': 'https://fixture.invalid/v1'})
+    db.execute('DROP TABLE ai_providers')
+    db.execute('DROP TABLE ai_model_cache')
+    db.execute('PRAGMA user_version=7')
+    db.execute('INSERT INTO ai_settings VALUES (?,4,?,1,?,20,NULL)',
+               (SOURCE, SETTINGS['provider_hash'], SETTINGS['model']))
+    db.execute('INSERT INTO ai_usage VALUES (local_day(?),2,90)', (utc_now_iso(),))
+    store.init_db(db)
+    store.init_db(db)
+    state = llm.settings(db, config, SOURCE)
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 8 == store.SCHEMA_VERSION
+    assert state['enabled'] and not state['custom_provider'] and state['version'] == 4
+    assert state['calls'] == 2 and state['tokens'] == 90
+    assert KEY not in str(state)
+
+
+def test_web_credentials_work_without_restart_and_stay_private(api, db, db_path, monkeypatch):
+    base, server = api
+    url = base + '/api/v1/ai/'
+    initial = _json(url + 'settings')[2]
+    assert not initial['configured'] and initial['base_url'] == 'https://api.openai.com/v1'
+    edit = dict(SETTINGS, provider_hash=initial['provider_hash'], base_url='https://fixture.invalid/v1/', api_key=KEY)
+    assert _post(url + 'settings', dict(edit, api_key=''))[0] == 409
+    status, saved = _post(url + 'settings', edit)
+    assert status == 200 and saved['custom_provider'] and saved['enabled']
+    assert saved['base_url'] == 'https://fixture.invalid/v1' and KEY not in str(saved)
+    assert _post(url + 'settings', edit)[0] == 409
+    assert KEY not in '\n'.join(db.iterdump())
+    keys = list(db_path.parent.glob('*.ai-keys/*'))
+    assert len(keys) == 1 and keys[0].stat().st_mode & 0o077 == 0
+    config = load_config({'QUALITY_LAB_DB': str(db_path)})
+    assert llm.settings(db, config, SOURCE) == saved
+    assert not llm.settings(db, config, 'other')['configured']
+    seen = []
+
+    def send(active, payload, timeout):
+        seen.append((active.ai_base_url, active.ai_api_key))
+        return result({'ok': True})
+
+    monkeypatch.setattr(llm, 'send', send)
+    update = dict(edit, provider_hash=saved['provider_hash'], version=1, api_key='', daily_limit=4)
+    assert _post(url + 'settings', dict(update, base_url='https://other.invalid/v1'))[0] == 409
+    assert _post(url + 'settings', dict(update, base_url='https://other.invalid/v1', enabled=False))[0] == 409
+    assert _post(url + 'settings', update)[0] == 200
+    assert _post(url + 'test', dict(source_instance=SOURCE, ai_version=2))[0] == 200
+    assert seen == [('https://fixture.invalid/v1', KEY)]
+    assert not server.config.ai_api_key
+    assert _post(url + 'settings', dict(update, version=2, api_key=KEY+'-new'))[0] == 200
+    assert not keys[0].exists()
+    assert _post(url + 'test', dict(source_instance=SOURCE, ai_version=3))[0] == 200
+    assert seen[-1] == ('https://fixture.invalid/v1', KEY+'-new')
+    reset = dict(SETTINGS, version=3, enabled=False, reset_provider=True)
+    status, restored = _post(url + 'settings', reset)
+    assert status == 200 and not restored['configured'] and not restored['enabled']
+    assert not list(db_path.parent.glob('*.ai-keys/*'))
+
+
+def test_failed_provider_save_rolls_back_credentials_and_settings(api, db, db_path):
+    url = api[0] + '/api/v1/ai/settings'
+    initial = _json(url)[2]
+    edit = dict(SETTINGS, provider_hash=initial['provider_hash'], base_url='https://fixture.invalid/v1', api_key=KEY)
+    db_path.with_name(db_path.name + '.ai-keys').touch()
+    code, error = _post(url, edit)
+    assert code == 503 and KEY not in str(error)
+    assert _json(url)[2] == initial and not db.execute('SELECT * FROM ai_providers').fetchall()
+
+
+def test_provider_models_preview_cache_and_isolation(cloud, db, monkeypatch):
+    url, calls, server = cloud
+    requests = []
+    payload = {'data': [{'id': 'vendor/a:free', 'name': '咖啡模型'}, {'id': 'vendor/a:free'},
+                        {'id': 'M-2'}, {}, {'id': 'x y'}, {'id': 'ignored', 'name': KEY}]}
+    status = 200
+
+    class Connection(llm.http.client.HTTPSConnection):
+        def __init__(self, host, port, timeout):
+            self.host = host
+            assert 0 < timeout <= 15
+
+        def request(self, method, path, body, headers):
+            assert method == 'GET' and body is None
+            requests.append((self.host, path, headers.get('Authorization')))
+
+        def getresponse(self):
+            response = BytesIO(json.dumps(payload).encode())
+            response.status = status
+            return response
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(llm.http.client, 'HTTPSConnection', Connection)
+    draft = dict(source_instance=SOURCE, version=0, provider_hash=SETTINGS['provider_hash'],
+                 base_url='https://fixture.invalid/v1', api_key='', refresh=False)
+    assert _post(url+'models', draft)[1]['models'] == [] and not requests
+    code, listing = _post(url+'models', dict(draft, refresh=True))
+    assert code == 200 and listing['fetched_at'] and KEY not in str(listing)
+    assert {row['id'] for row in listing['models']} == {'vendor/a:free', 'M-2'}
+    assert len(listing['models']) == 2 and '咖啡模型' in str(listing)
+    assert requests == [('fixture.invalid', '/v1/models', 'Bearer '+KEY)]
+    assert _post(url+'models', draft)[1] == listing and len(requests) == 1
+    assert _post(url+'models', dict(draft, api_key='different'))[1]['models'] == []
+    other = dict(draft, base_url='https://another.invalid/api/v1')
+    assert _post(url+'models', other)[1]['models'] == []
+    assert _post(url+'models', dict(other, refresh=True))[0] == 200
+    assert requests[-1] == ('another.invalid', '/api/v1/models', None)
+    assert _post(url+'models', dict(other, api_key='draft-key', refresh=True))[0] == 200
+    assert requests[-1][-1] == 'Bearer draft-key'
+    assert not calls and not _json(url+'settings')[2]['enabled']
+    assert _post(url+'settings', dict(SETTINGS, base_url=other['base_url'], api_key='draft-key'))[0] == 200
+    assert _post(url+'models', draft)[0] == 409
+    current = dict(other, version=1, provider_hash=sha256_hex(other['base_url']))
+    cached = _post(url+'models', current)[1]
+    assert cached['models'] and len(requests) == 3
+    for status, payload in [(307, {}), (403, {}), (200, {}), (200, {'data': []})]:
+        assert _post(url+'models', dict(current, refresh=True))[0] == 502
+        assert _post(url+'models', current)[1] == cached
+    assert _json(url+'settings')[2]['calls'] == 0
+    assert 'draft-key' not in '\n'.join(db.iterdump())
+
+
+def test_damaged_model_cache_can_be_read_and_refreshed(cloud, db, monkeypatch):
+    url, _, _ = cloud
+    draft = dict(source_instance=SOURCE, version=0, provider_hash=SETTINGS['provider_hash'],
+                 base_url='https://fixture.invalid/v1', api_key='', refresh=False)
+    entries = [{'id': 'vendor/example', 'name': '示例'}]
+    monkeypatch.setattr(llm, '_fetch_models', lambda config: entries)
+    assert _post(url + 'models', dict(draft, refresh=True))[1]['models'] == entries
+    for damaged in ('[', '{}', '[null]', '[{"id": 42}]', '[{"id":"test","name":false}]'):
+        with db:
+            db.execute('UPDATE ai_model_cache SET models=?', (damaged,))
+        assert _post(url + 'models', draft) == (200, {'models': [], 'fetched_at': None})
+    refreshed = _post(url + 'models', dict(draft, refresh=True))
+    assert refreshed[1]['models'] == entries and _post(url + 'models', draft) == refreshed
+
+
+def test_model_request_rejects_bad_or_stale_input_before_network(cloud, monkeypatch):
+    url, _, _ = cloud
+    monkeypatch.setattr(llm, '_request', lambda *a, **kw: pytest.fail('unexpected request'))
+    draft = dict(source_instance=SOURCE, version=0, provider_hash=SETTINGS['provider_hash'],
+                 base_url='https://fixture.invalid/v1', api_key='', refresh=True)
+    for bad in [{'api_key': 'bad\nheader'}, {'base_url': 'http://example.org'}, {'refresh': 'true'},
+                {'base_url': 'https://example.org/?key=x'}, {'base_url': 'https://name@example.org'},
+                {'source_instance': 'elsewhere'}, {'api_key': None}]:
+        assert _post(url + 'models', dict(draft, **bad))[0] == 400
+    assert _post(url + 'models', dict(draft, version=2))[0] == 409
+
+
+def test_late_catalog_response_observes_newer_refresh_and_settings(cloud, monkeypatch):
+    url, _, _ = cloud
+    draft = dict(source_instance=SOURCE, version=0, provider_hash=SETTINGS['provider_hash'],
+                 base_url='https://fixture.invalid/v1', api_key='', refresh=True)
+    started, resume = Event(), Event()
+
+    def fetch(config):
+        if started.is_set():
+            return [{'id': 'new', 'name': ''}]
+        started.set()
+        assert resume.wait(3)
+        return [{'id': 'old', 'name': ''}]
+
+    monkeypatch.setattr(llm, '_fetch_models', fetch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        slow = pool.submit(_post, url + 'models', draft)
+        assert started.wait(2)
+        latest = _post(url + 'models', draft)
+        resume.set()
+        assert latest[1]['models'][0]['id'] == 'new'
+        assert slow.result() == latest == _post(url + 'models', dict(draft, refresh=False))
+        started.clear()
+        resume.clear()
+        slow = pool.submit(_post, url + 'models', draft)
+        assert started.wait(2)
+        assert _post(url + 'settings', dict(SETTINGS, enabled=False, reset_provider=True))[0] == 200
+        resume.set()
+        assert slow.result()[0] == 409
+        assert _post(url + 'models', dict(draft, version=1, refresh=False))[1]['models'] == []
 
 
 def test_report_cache_private_data_and_freshness(cloud, db, fake_decaid):
@@ -324,11 +505,13 @@ def test_auto_only_after_baseline_and_consent(cloud, db, fake_decaid):
     assert not coach.drain(db, server.config, SOURCE) and len(calls) == 1
 
 
-def test_automatic_worker_processes_queued_shots_before_sleeping(db, db_path, fake_decaid, monkeypatch):
+@pytest.mark.parametrize('web_key', [False, True])
+def test_automatic_worker_processes_queued_shots_before_sleeping(db, db_path, fake_decaid, monkeypatch, web_key):
     config = load_config({'QUALITY_LAB_DB': str(db_path), 'QUALITY_LAB_SOURCE_ID': SOURCE,
-                          'QUALITY_LAB_AI_BASE_URL': 'https://fixture.invalid/v1', 'QUALITY_LAB_AI_API_KEY': KEY})
+                          'QUALITY_LAB_AI_BASE_URL': 'https://fixture.invalid/v1', 'QUALITY_LAB_AI_API_KEY': '' if web_key else KEY})
     sync(db, fake_decaid, ['00:00Z'])
-    llm.save(db, config, SOURCE, dict(SETTINGS, automatic=True))
+    provider = dict(base_url=config.ai_base_url, api_key=KEY) if web_key else {}
+    llm.save(db, config, SOURCE, dict(SETTINGS, automatic=True, **provider))
     fake_decaid.shots.update({str(i): espresso(i, stamp=utc_now_iso()) for i in (1, 2)})
     perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
     assert db.execute('SELECT count(*) FROM ai_jobs').fetchone()[0] == 2
