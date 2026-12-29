@@ -129,10 +129,10 @@ def _draft(current: Config, body: dict) -> Config:
             raise ValueError
         url = ai_endpoint(url)
     except ValueError:
-        raise Error(400, 'ai_url', '请输入 HTTPS 接口地址，去掉账号、查询参数和片段。') from None
+        raise Error(400, 'ai_url', '请输入 HTTP 或 HTTPS 接口地址，去掉账号、查询参数和片段。') from None
     if _contains_key(url, key) or _contains_key(url, current.ai_api_key):
         raise invalid()
-    if not key and url == current.ai_base_url:
+    if not key and url == urlsplit(current.ai_base_url).geturl():
         return current
     return replace(current, ai_base_url=url, ai_api_key=key or None)
 
@@ -219,7 +219,8 @@ def enabled(db: sqlite3.Connection, config: Config, source: str, version: int) -
 
 def _request(config: Config, path: str, timeout: float, max_bytes: int, payload: dict | None = None):
     url = urlsplit(config.ai_base_url)
-    connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=timeout)
+    connection_type = http.client.HTTPConnection if url.scheme == 'http' else http.client.HTTPSConnection
+    connection = connection_type(url.hostname, url.port or connection_type.default_port, timeout=timeout)
     headers = {'Accept': 'application/json'}
     if config.ai_api_key:
         headers['Authorization'] = 'Bearer ' + config.ai_api_key

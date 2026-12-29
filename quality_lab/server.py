@@ -668,6 +668,8 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, config: Config, server_address: tuple[str, int] | None = None):
         self.config = config
+        if config.ai_api_key and urllib.parse.urlsplit(config.ai_base_url).scheme == "http":
+            LOGGER.warning("The configured AI endpoint uses unencrypted HTTP for the API key and request content")
         self.grids = similar.GridCache()
         source = (
             _restore_source_id(config)

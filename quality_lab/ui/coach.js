@@ -164,8 +164,12 @@ export function createCoach({ $, request, element, showEvidence, onChange }) {
     return { source_instance: state.source_instance, version: state.version, provider_hash: state.provider_hash };
   }
 
+  function normalizeEndpoint(address) {
+    return address.trim().replace(/\/+$/, '').replace(/^https?:/i, scheme => scheme.toLowerCase());
+  }
+
   function providerFields() {
-    return { base_url: baseUrl.value.trim().replace(/\/+$/, ''), api_key: key.value.trim() };
+    return { base_url: normalizeEndpoint(baseUrl.value), api_key: key.value.trim() };
   }
 
   function confirmEndpoint() {
@@ -190,12 +194,14 @@ export function createCoach({ $, request, element, showEvidence, onChange }) {
 
   function updateForm() {
     const enabled = $('#aiEnabled').checked;
-    const sameEndpoint = state?.base_url === providerFields().base_url;
+    const address = providerFields().base_url;
+    const sameEndpoint = state?.base_url === address;
     const reuse = state?.configured && sameEndpoint;
     key.required = !reuse && (enabled || !!state?.configured);
     key.placeholder = reuse ? '已配置，留空沿用当前密钥' : '填写服务商的 API Key';
-    $('#aiKeyHint').textContent = !sameEndpoint && state?.configured && !key.value ? '接口地址已更改，请重新填写密钥并确认是否启用。'
+    const keyHint = !sameEndpoint && state?.configured && !key.value ? '接口地址已更改，请重新填写密钥并确认是否启用。'
       : '密钥保存在 Quality Lab 服务器，保存后页面只显示配置状态。';
+    $('#aiKeyHint').textContent = address.startsWith('http:') ? keyHint + 'HTTP 会明文传输密钥和请求内容。' : keyHint;
     $('#aiAuto').disabled = !enabled;
     if (!enabled) $('#aiAuto').checked = false;
     $('#aiModel').required = enabled;
@@ -206,7 +212,7 @@ export function createCoach({ $, request, element, showEvidence, onChange }) {
   function setState(next) {
     const changed = state?.source_instance !== next?.source_instance || state?.version !== next?.version
       || state?.enabled !== next?.enabled || state?.provider_hash !== next?.provider_hash;
-    state = next;
+    state = next && { ...next, base_url: normalizeEndpoint(next.base_url) };
     clearCredentials();
     baseUrl.value = state?.base_url || '';
     $('#resetProvider').hidden = !state?.custom_provider;
