@@ -78,6 +78,18 @@ def test_review_detail_save_conflict_export_clear_restore(shot_api, fake_decaid,
     assert view["version"] == 3 and view["review"] == labels
 
 
+def test_single_review_rejects_pending_setup_without_losing_score_or_note(shot_api):
+    _, url = shot_api
+    labels = {"state": "accepted", "rating": 8, "note": "bright"}
+    assert _post(url, _edit(_json(url)[2], labels))[0] == 200
+    saved = _json(url)[2]
+    code, error = _post(url, _edit(saved, {"state": "pending", "grinder": "K6"}))
+    assert code == 400 and error["error"]["code"] == "invalid_review"
+    current = _json(url)[2]
+    assert current["state"] == "accepted" and current["review"] == labels
+    assert current["history"] == saved["history"] and current["version"] == saved["version"]
+
+
 def test_review_survives_resync_and_flags_telemetry_and_context(shot_api, fake_decaid):
     base, url = shot_api
     sync = base + "/api/v1/sync"

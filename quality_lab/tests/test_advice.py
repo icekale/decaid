@@ -55,6 +55,20 @@ def test_one_controlled_change_and_reference(api, fake_decaid, db, change, axis,
     assert all(item["method"] == "GET" for item in fake_decaid.requests)
 
 
+def test_history_compares_annotated_doses_separately_from_targets(api, fake_decaid, db):
+    base, _ = api
+    shots = fake_decaid.shots = {str(i): brew(i) for i in range(11)}
+    for i in range(1, 11):
+        shots[str(i)]["annotations"]["actualDoseWeight"] = 17 if i % 2 else 17.5
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    for i in range(10):
+        label(db, i, 9 if i % 2 else 6)
+    result = advice(base)
+    assert result["current"]["dose"] == 17.5
+    assert result["control"]["count"] == 4
+    assert result["status"] == "collecting"
+
+
 def test_no_mixed_context_future_or_multi_change(api, fake_decaid, db):
     base, _ = api
     shots = fake_decaid.shots

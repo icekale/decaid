@@ -280,7 +280,8 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     stats.replaceChildren();
     if (!record) return;
     const heading = document.createElement('h2');
-    const currentAge = record.roast_date && Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000 - Date.parse(record.roast_date)) / 86400000);
+    const today = date(new Date().toISOString()).slice(0, 10);
+    const currentAge = record.roast_date && (Date.parse(today) - Date.parse(record.roast_date)) / 86400000;
     heading.textContent = '萃取 ' + record.count + ' 杯 · 评分 ' + record.rated + ' 杯'
       + (Number.isFinite(currentAge) && currentAge >= 0 ? ' · 当前豆龄 ' + currentAge + ' 天' : '');
     stats.append(heading);

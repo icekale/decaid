@@ -108,7 +108,7 @@ ORDER = {
 
 
 def history(db: sqlite3.Connection, source: str, filters: dict[str, str],
-            limit: int, offset: int, include_deleted: bool) -> dict:
+            limit: int, offset: int, include_deleted: bool, *, local_dates: bool = False) -> dict:
     order = ORDER.get(filters.get("sort", "newest"))
     state = filters.get("state")
     if not order or state and state not in ("pending", "accepted", "stale", "excluded"):
@@ -128,7 +128,8 @@ def history(db: sqlite3.Connection, source: str, filters: dict[str, str],
         args.extend([term] * len(fields))
     for key, operator in (("since", ">="), ("until", "<=")):
         if value := filters.get(key):
-            where.append(f"substr(shot_timestamp, 1, 10) {operator} ?")
+            day = "local_day(shot_timestamp)" if local_dates else "substr(shot_timestamp, 1, 10)"
+            where.append(f"{day} {operator} ?")
             args.append(date.fromisoformat(value).isoformat())
     for key, field, maximum in (("min_rating", "rating", 10), ("min_pressure", "pressure_mae", 1000),
                                 ("min_flow", "flow_mae", 1000)):
@@ -202,9 +203,11 @@ def events(db: sqlite3.Connection, source: str, shot_id: str) -> list[dict]:
              "review": json.loads(row[3] or "null")} for row in rows]
 
 
-def _validate(review: Any) -> None:
-    if not isinstance(review, dict) or review.get("state") not in ("accepted", "excluded"):
+def validate(review: Any) -> None:
+    if not isinstance(review, dict) or review.get("state") not in ("accepted", "excluded", "pending"):
         raise ValueError("invalid review state")
+    if review["state"] == "pending" and (len(review) == 1 or review.keys() - {"state", *SETUP_FIELDS}):
+        raise ValueError("pending records can only carry setup fields")
     if review.keys() - {"state", *LABEL_FIELDS}:
         raise ValueError("unknown review field")
     for key in SETUP_FIELDS:
@@ -248,7 +251,9 @@ def save(db: sqlite3.Connection, source: str, shot_id: str, payload: Any) -> dic
             raise ValueError(f"invalid {key}")
     review = payload["review"]
     if review is not None:
-        _validate(review)
+        validate(review)
+        if review["state"] == "pending":
+            raise ValueError("pending setup is reserved for batch operations")
     db.execute("PRAGMA busy_timeout = 1000")
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -262,16 +267,20 @@ def save(db: sqlite3.Connection, source: str, shot_id: str, payload: Any) -> dic
         version, revision = row
         if version != payload["expected_version"] or revision != payload["base_revision_id"]:
             raise ReviewConflict
-        db.execute(
-            """INSERT INTO review_events
-               (source_instance, source_shot_id, version, base_revision_id, review_json, created_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (source, shot_id, version + 1, revision,
-             canonical_json(review) if review is not None else None, utc_now_iso()),
-        )
+        append_event(db, source, shot_id, version + 1, revision, review)
         if review and review.get("golden"):
             eligible = db.execute("""SELECT 1 FROM lab_shots WHERE source_instance=? AND source_shot_id=?
                                      AND eligible AND lot IS NOT NULL""", (source, shot_id)).fetchone()
             if not eligible:
                 raise ValueError("golden shots require an eligible shot with a batch")
         return current(db, source, shot_id)
+
+
+def append_event(db: sqlite3.Connection, source: str, shot_id: str, version: int, revision: int,
+                 review: dict | None) -> None:
+    db.execute(
+        """INSERT INTO review_events
+           (source_instance, source_shot_id, version, base_revision_id, review_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (source, shot_id, version, revision, canonical_json(review) if review is not None else None, utc_now_iso()),
+    )
