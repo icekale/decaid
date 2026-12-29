@@ -1,3 +1,5 @@
+import { date as localDate } from './findings.js';
+
 const $ = selector => document.querySelector(selector);
 const metrics = {
   duration_seconds: ['萃取时长', 's', 1],
@@ -140,7 +142,7 @@ function drawTrend() {
   const values = series.map(item => item.metrics[key]);
   const present = values.filter(Number.isFinite);
   const last = series.length - 1;
-  const date = i => series[i].shot_timestamp.slice(0, 10).replaceAll('-', '/');
+  const date = i => localDate(series[i].shot_timestamp).slice(0, 10).replaceAll('-', '/');
   $('#reading').textContent = (highlight === last ? '本杯' : date(highlight)) + ' · ' + format(key, values[highlight]);
   ctx.font = '11px Inter, sans-serif';
   ctx.fillStyle = '#61746e';

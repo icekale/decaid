@@ -1,8 +1,9 @@
 import { showCurve } from './chart.js';
 import { showStats, showComparison } from './stats.js';
-import { adviceCopy, date, fmt, percent, predictionCopy } from './findings.js';
+import { adviceCopy, date, doseLabels, fmt, percent, predictionCopy } from './findings.js';
 import { answer } from './assistant.js';
 import { createLab, showDiagnostics } from './lab.js';
+import { createWorkspace } from './workspace.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#review');
@@ -78,6 +79,7 @@ async function request(path, options) {
 
 async function health() {
   const info = await request('/health');
+  document.documentElement.dataset.timezone = info.timezone;
   const discovery = info.discovery;
   const incremental = info.incremental_sync;
   autoSync = !!incremental;
@@ -116,7 +118,7 @@ async function watchHistory() {
   if (version === historyVersion || syncing || busy || dirty || $('dialog[open]') || filterParams() !== query) return;
   if (await refreshHistory()) {
     historyVersion = version;
-    await lab.refreshTools(true);
+    await Promise.all([lab.refreshTools(true), hub.refresh()]);
   }
 }
 
@@ -356,7 +358,7 @@ function drawAdvice() {
   const profile = new Set(temps).size === 1 ? temps[0] : temps.join(' → ');
   dataList($('#settings dl'), [
     ['豆名或批次', current.batch || '—'], ['磨豆机', current.grinder || '—'], ['研磨刻度', current.grind || '—'],
-    [current.dose_source === 'manual' ? '实测粉量' : '目标粉量', fmt(current.dose, ' g', 2)],
+    [doseLabels[current.dose_source], fmt(current.dose, ' g', 2)],
     ['配方温度', profile ? profile + ' °C' : '—'], ['目标液重', fmt(current.target_yield, ' g')],
     [current.yield_source === 'manual' ? '实测液重' : '标注液重', fmt(current.yield_g, ' g')],
   ]);
@@ -579,7 +581,7 @@ function allowSave(enabled) {
 }
 
 function drawReview(review = view.review || {}) {
-  allowSave(!!review.state);
+  allowSave(review.state === 'accepted' || review.state === 'excluded');
   $('#status').replaceChildren(status(view));
   const changes = [view.telemetry_changed && '遥测或配方', view.context_changed && '豆子或研磨信息'].filter(Boolean);
   let warning = '';
@@ -598,7 +600,7 @@ function drawReview(review = view.review || {}) {
   for (const input of form.querySelectorAll('input:not([type=checkbox]),textarea')) input.value = review[input.name] ?? '';
   form.elements.golden.checked = !!review.golden;
   $('#taste').hidden = !view.bean.eligible || view.review?.rating != null;
-  $('#markGolden').textContent = view.review?.golden ? '取消收藏' : view.review ? '收藏本杯' : '纳入分析并收藏';
+  $('#markGolden').textContent = view.review?.golden ? '取消收藏' : view.state === 'pending' ? '纳入分析并收藏' : '收藏本杯';
   const context = view.shot.workflow?.context || {};
   form.elements.coffee_batch.placeholder = view.bean.batch || context.coffeeName || '同一批次请用相同名称';
   form.elements.grinder.placeholder = view.bean.grinder || '型号或编号';
@@ -616,7 +618,19 @@ function drawReview(review = view.review || {}) {
     row.append(element('summary', 'v' + event.version + ' · ' + stamp(event.created_at) + ' · ' + label));
     if (event.review) {
       row.append(element('pre', JSON.stringify(event.review, null, 2)));
-      if (event.version !== view.version && !view.soft_deleted_at) {
+      const canRestore = event.version !== view.version && !view.soft_deleted_at;
+      if (canRestore && event.review.state === 'pending') {
+        const copy = element('button', '将参数填入草稿');
+        copy.type = 'button';
+        copy.onclick = () => {
+          for (const key of ['coffee_batch', 'grinder', 'grind_setting']) {
+            if (key in event.review) form.elements[key].value = event.review[key];
+          }
+          markDirty();
+          $('#editSetup').click();
+        };
+        row.append(copy);
+      } else if (canRestore) {
         const restore = element('button', '恢复此版');
         restore.type = 'button';
         restore.onclick = () => {
@@ -652,6 +666,7 @@ function readReview() {
 function updateTools() {
   for (const button of document.querySelectorAll('.labTools button, #taste')) button.disabled = dirty;
   $('#markGolden').disabled = dirty || !view.bean.eligible;
+  $('#startTrial').disabled = dirty || !view.bean.eligible || !view.shot_timestamp_utc;
   const excluded = $('#decision [data-value=excluded][aria-pressed=true]') || $('#qa [aria-pressed=true]');
   form.elements.golden.disabled = !!excluded || (!view.bean.eligible && !view.review);
   if (excluded) form.elements.golden.checked = false;
@@ -702,7 +717,7 @@ function resetFilters(values = query) {
 async function load(position, params, preferId) {
   let offset = Math.max(0, Math.floor(position / limit) * limit);
   const focus = preferId ? '&focus=' + encodeURIComponent(preferId) : '';
-  const getPage = () => request('/api/v1/history?' + params + '&limit=' + limit + '&offset=' + offset + focus);
+  const getPage = () => request('/api/v1/history?' + params + '&local_dates=true&limit=' + limit + '&offset=' + offset + focus);
   let result = await getPage();
   if (!result.items.length && result.total && offset) {
     offset = Math.floor((result.total - 1) / limit) * limit;
@@ -858,7 +873,7 @@ async function sync(token) {
     const result = await request('/api/v1/sync' + suffix, { method: 'POST' });
     if (result.held_deletions) notify(result.held_deletions + ' 杯从源端消失，已保留并等待核对。');
     else notify('已同步 ' + result.processed + ' 杯' + (result.error_count ? '，失败 ' + result.error_count + ' 杯' : ''));
-    if (!dirty && !busy && !$('dialog[open]') && await refreshHistory()) updateInbox(true);
+    if (!dirty && !busy && !$('dialog[open]') && await refreshHistory()) await Promise.all([updateInbox(true), hub.refresh()]);
   } catch (error) {
     notify(error.message);
   } finally {
@@ -921,7 +936,7 @@ function updateInbox(prompt = false) {
 }
 
 async function refreshLab(id) {
-  if (await refreshHistory(id)) await updateInbox();
+  if (await refreshHistory(id)) await Promise.all([updateInbox(), hub.refresh()]);
 }
 
 async function selectShot(id, source, nextMode = 'detail') {
@@ -936,12 +951,16 @@ async function selectShot(id, source, nextMode = 'detail') {
     return;
   }
   if (view?.source_shot_id !== id) return notify('该杯已更新，请刷新。');
+  hub.showHistory();
   $('#detail').scrollTop = 0;
   if (matchMedia('(max-width: 1060px)').matches) $('#detail').scrollIntoView();
 }
 
-const lab = createLab({ request, reviewUrl, writeReview, selectShot, refresh: refreshLab,
-  ready: () => !busy && !dirty && filterParams() === query, notify, palate: tags.palate });
+const ready = () => !busy && !dirty && filterParams() === query;
+const lab = createLab({ request, reviewUrl, writeReview, selectShot, refresh: refreshLab, ready, notify, palate: tags.palate });
+const hub = createWorkspace({ request, reviewUrl, element, notify, ready, source: () => page?.source_instance,
+  selectShot, openQuick: lab.openQuick, refreshLab });
+$('#startTrial').onclick = () => hub.start(view);
 $('#taste').onclick = () => lab.openQuick(view.source_shot_id, view.source_instance);
 $('#openGolden').onclick = () => $('[data-mode=golden]').click();
 $('#markGolden').onclick = () => {
@@ -960,7 +979,7 @@ window.onbeforeunload = event => {
 buildEditor();
 historyVersion = await health().catch(error => notify(error.message));
 await navigate();
-await updateInbox(true);
+await Promise.all([updateInbox(true), hub.refresh()]);
 if (autoSync) {
   const poll = async () => {
     try {

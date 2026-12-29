@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Quality Lab · 萃取工作台</title>
   <link rel="stylesheet" href="/ui/style.css">
+  <link rel="stylesheet" href="/ui/workspace.css">
   <script type="module" src="/ui/app.js"></script>
 </head>
 <body>
@@ -18,6 +19,13 @@
   </svg>
   <header>
     <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10"/><path d="M6 23h4c4 0 4-14 8-14s3 18 7 18c2 0 2-5 5-5"/></svg>Quality Lab</div>
+    <nav id="sections" aria-label="工作台">
+      <button data-page="overview" aria-current="page">总览</button>
+      <button data-page="history">萃取历史</button>
+      <button data-page="organize">批量整理</button>
+      <button data-page="trials">调参实验</button>
+      <button id="goBeans">豆档案</button>
+    </nav>
     <span class="source" id="source"></span>
     <span id="lastSync"></span>
     <button id="sync" disabled><svg><use href="#syncIcon"/></svg>同步历史</button>
@@ -25,7 +33,65 @@
       <div><a href="/api/v1/export?format=csv" download>全部记录 · CSV</a><a href="/api/v1/export?format=json" download>全部记录 · JSON</a></div>
     </details>
   </header>
-  <main>
+  <div id="hub">
+    <div class="bar hubTitle"><h1>萃取总览</h1><button id="reloadHub">刷新</button></div>
+    <p id="hubStatus" role="status">正在读取萃取记录…</p>
+    <section id="overview" hidden>
+      <div class="bar rangeLine"><div id="periods" class="options" aria-label="时间范围">
+        <button data-days="1">今天</button><button data-days="7">7 天</button><button data-days="30">30 天</button>
+        <button data-days="90">90 天</button><button data-days="0" aria-pressed="true">全部</button>
+      </div><small id="calendar"></small></div>
+      <div id="totals"></div>
+      <div class="dashgrid">
+        <section class="card timeline">
+          <div class="bar"><h2>每日趋势</h2><select id="series" aria-label="趋势指标">
+            <option value="count">有效杯数</option><option value="duration_seconds">萃取时长 · s</option>
+            <option value="ratio">粉液比</option><option value="pressure">平均压力 · bar</option>
+            <option value="flow">平均流量 · mL/s</option><option value="temperature">冲煮头温度 · °C</option>
+            <option value="rating">品饮评分</option><option value="dose_g">每日用豆 · g</option>
+            <option value="spread">时长稳定性 · s</option>
+          </select></div>
+          <select id="trendRecipe" aria-label="稳定性配方" hidden></select>
+          <canvas id="daily" tabindex="0" aria-label="每日趋势，方向键选日期，回车查看当天记录"></canvas>
+          <div class="bar"><small id="coverage"></small><button class="link" id="point"></button></div>
+        </section>
+        <section class="card" id="bag"><div class="bar"><h2>当前咖啡豆</h2><button class="link" id="editBag">管理档案</button></div><div></div></section>
+        <section class="card"><div class="bar"><h2>最近萃取</h2><button class="link" id="showAll">查看记录</button></div><div class="labList" id="recent"></div></section>
+        <section class="card"><div class="bar"><h2>优先品饮</h2><button class="link" id="allTastes">待品饮</button></div><div class="labList" id="shortlist"></div></section>
+        <section class="card"><h2>配方使用</h2><div class="distribution" id="recipes"></div></section>
+        <section class="card"><h2>异常类型</h2><div class="distribution" id="events"></div></section>
+        <section class="card wide"><h2>同批次萃取稳定性</h2><p class="small">按配方和磨豆机分组，满 5 杯显示时长中位绝对偏差。</p><div class="labList" id="consistency"></div></section>
+      </div>
+    </section>
+    <section id="organize" hidden>
+      <div class="split">
+        <section class="card">
+          <div class="bar"><h2>选择记录</h2><button id="resetPick" class="link">清空选择</button></div>
+          <div class="formGrid"><label>开始日期<input id="fromDay" type="date"></label><label>结束日期<input id="toDay" type="date"></label>
+            <label>范围<select id="scopePick"><option value="all">全部记录</option><option value="unknown">缺少批次</option><option value="skipped">不参与分析</option><option value="pending">未标注</option></select></label>
+            <label>搜索<input id="searchPick" type="search" placeholder="配方、豆名、磨豆机"></label></div>
+          <details id="suggestions"><summary>可能属于同一批的萃取</summary><p class="small">仅提示同配方、同目标、研磨信息一致或都缺失、间隔不超过两天的连续记录。请核对实际用豆。</p><div class="labList"></div></details>
+          <div class="bar"><label><input id="selectPage" type="checkbox"> 全选当前页</label><small id="selectedCount"></small></div>
+          <div id="pickList"></div><div class="bar"><button id="prevPick">上一页</button><small id="pickPage"></small><button id="nextPick">下一页</button></div>
+        </section>
+        <div class="stack">
+          <form id="batchForm" class="card"><h2>批量操作</h2>
+            <select id="batchKind" aria-label="批量操作"><option value="fill">补齐空白参数</option><option value="exclude">排除未标注样本</option></select>
+            <div id="fillFields"><label>豆批次<input name="coffee_batch" list="lots" maxlength="120" placeholder="选择或输入批次编号"></label>
+              <label>磨豆机<input name="grinder" maxlength="120"></label><label>研磨刻度<input name="grind_setting" maxlength="120"></label></div>
+            <p id="batchHelp" class="small"></p><small>批量操作后，若其中任一杯被修改或删除，整批将无法撤销。</small>
+            <button class="primary" id="previewBatch">预览变更</button>
+          </form>
+          <section class="card"><h2>操作历史</h2><div id="batchHistory"></div></section>
+        </div>
+      </div>
+    </section>
+    <section id="trials" hidden>
+      <div class="card" id="startHere"><h2>从一杯萃取开始</h2><p class="small">选择基准杯，记录下一杯想尝试的研磨刻度、粉量或配方温度。</p><button class="primary" id="chooseBase">选择基准杯</button></div>
+      <div id="trialList" class="stack"></div>
+    </section>
+  </div>
+  <main hidden>
     <aside id="sidebar">
       <div class="bar"><h2>萃取历史 <small id="total"></small></h2><button class="link" id="refresh">刷新</button></div>
       <div class="labTools">
@@ -88,6 +154,7 @@
           <div class="bar"><h2>下一杯</h2><small id="basis"></small></div>
           <strong id="action"></strong>
           <p id="why"></p>
+          <button id="startTrial" class="primary">开始调参实验</button>
           <p id="draftNote" hidden>当前建议基于已保存的记录，保存草稿后会重新计算。</p>
         </section>
         <section class="card" id="evidence" hidden>
@@ -225,6 +292,24 @@
       </form>
     </section>
   </main>
+  <dialog class="labDialog" id="records" aria-labelledby="recordsTitle">
+    <div class="bar"><h2 id="recordsTitle"></h2><button data-close>关闭</button></div>
+    <input type="search" id="findRecord" aria-label="筛选记录" placeholder="搜索配方、日期或豆批次">
+    <div class="labList" id="recordList"></div>
+  </dialog>
+  <dialog class="labDialog" id="confirmBatch" aria-labelledby="confirmTitle">
+    <div class="bar"><h2 id="confirmTitle">预览变更</h2><button data-close>返回</button></div>
+    <p id="previewSummary"></p><div id="previewItems"></div><p role="alert" hidden></p><button class="primary" id="applyBatch">确认应用</button>
+  </dialog>
+  <dialog class="labDialog" id="newTrial" aria-labelledby="trialTitle">
+    <div class="bar"><h2 id="trialTitle">新建调参实验</h2><button data-close>取消</button></div>
+    <form id="trialForm"><p id="baseInfo"></p>
+      <label>只改变一个参数<select id="parameter"><option value="grind">研磨刻度</option><option value="dose">粉量（g）</option><option value="temperature">配方起始温度（°C）</option></select></label>
+      <p id="currentParam"></p><label>下一杯目标<input required maxlength="120" id="targetParam"></label>
+      <p>请手动调整设备并保持其他条件一致。同步新杯后，在此确认配对。</p>
+      <p role="alert" hidden></p><button id="createTrial" class="primary">开始实验</button>
+    </form>
+  </dialog>
   <datalist id="lots"></datalist>
   <dialog id="queue" class="labDialog" aria-labelledby="queueTitle">
     <div class="bar"><h2 id="queueTitle"></h2><button data-close>关闭</button></div>

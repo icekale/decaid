@@ -1,6 +1,14 @@
 export const fmt = (n, unit = '', digits = 1) => Number.isFinite(n) ? +n.toFixed(digits) + unit : '—';
 export const percent = n => n == null ? '—' : fmt(n * 100, '%');
-export const date = stamp => stamp?.replace('T', ' ').slice(0, 16) || '时间未知';
+export const doseLabels = { manual: '实测粉量', annotation: '标注粉量', target: '目标粉量' };
+export function date(stamp, timeZone = globalThis.document?.documentElement.dataset.timezone) {
+  if (!stamp) return '时间未知';
+  if (timeZone && /(?:Z|[+-][0-9]{2}:?[0-9]{2})$/i.test(stamp) && Number.isFinite(Date.parse(stamp))) {
+    return new Date(stamp).toLocaleString('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+  }
+  return stamp.replace('T', ' ').slice(0, 16);
+}
 
 export const unavailable = {
   maintenance: ['维护或测试记录', '请选择一杯咖啡萃取。'],
@@ -49,7 +57,7 @@ export function adviceCopy(advice) {
   const format = value => parameter === 'grind' ? value : fmt(value, units[parameter], 2);
   const before = format(current[parameter]);
   const after = format(suggested);
-  const dose = current.dose_source === 'manual' ? '实测粉量' : '目标粉量';
+  const dose = doseLabels[current.dose_source];
   const label = { temperature: '首段温度', dose, grind: '研磨刻度' }[parameter];
   const summary = group => group.count + ' 杯 · 中位数 ' + fmt(group.median, ' 分', 2);
   const title = label + ' ' + after + ' 的历史评分较高';

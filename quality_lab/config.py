@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_SOURCE_ID = "decaid-local"
 DEFAULT_HOST = "127.0.0.1"
@@ -28,6 +29,7 @@ class Config:
     discovery_port: int = 8080
     discovery_timeout_seconds: float = 0.5
     incremental_interval_seconds: int = 0
+    timezone: str = "Asia/Shanghai"
 
 
 def validate_api_token(token: str | None) -> str | None:
@@ -115,8 +117,14 @@ def load_config(
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
     discovery_port = parse_port(env.get("QUALITY_LAB_DISCOVERY_PORT", "8080"))
+    timezone = env.get("QUALITY_LAB_TIMEZONE", "Asia/Shanghai")
+    try:
+        ZoneInfo(timezone)
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise ConfigError("Check the IANA name in QUALITY_LAB_TIMEZONE and install tzdata if missing") from exc
 
     return Config(
+        timezone=timezone,
         source_id=source_id,
         db_path=Path(resolved_db).expanduser(),
         host=resolved_host,

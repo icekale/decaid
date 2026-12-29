@@ -1,5 +1,6 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from conftest import make_shot
 from quality_lab import golden, reviews, store
@@ -94,7 +95,7 @@ def test_v2_upgrade_preserves_review_and_source(db_path, fake_decaid):
         store.init_db(db)
         store.init_db(db)
         view = store.review_detail(db, "old", "1", False)
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION
         assert view["version"] == 1 and view["review"]["rating"] == 0
         assert view["bean"]["grind_setting"] is None
         assert view["shot"]["workflow"]["context"]["grinderSetting"] == "00.00"
@@ -107,7 +108,7 @@ def test_v2_upgrade_preserves_review_and_source(db_path, fake_decaid):
 def test_batch_activation_quick_taste_and_corrections(api, db, fake_decaid):
     base, _ = api
     url = base + "/api/v1/beans"
-    now = datetime.now(timezone.utc)
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
     record = {"batch": "winter", "name": "耶加", "roaster": "北岸", "roast_date": (now.date() - timedelta(days=9)).isoformat(),
               "grinder": "K6", "grind_setting": "3.7", "process": "日晒", "level": "浅烘"}
     body = {"source_instance": SOURCE, "expected_version": 0, "batch": record, "active": "winter"}

@@ -48,7 +48,15 @@ def with_linked_batch(review: dict, batch: str | None, grinder: str | None, sett
     return {**{key: value for key, value in defaults.items() if value}, **review}
 
 
-def _setup(workflow: dict, review: dict, weight: float | None) -> tuple[dict, dict]:
+def recorded_dose(manual, annotation, target) -> tuple[float | None, str | None]:
+    if dose := _positive(manual):
+        return dose, "manual"
+    if dose := _positive(annotation):
+        return dose, "target" if dose == target else "annotation"
+    return None, None
+
+
+def _setup(workflow: dict, review: dict, weight: float | None, annotated_dose: float | None) -> tuple[dict, dict]:
     context = workflow.get("context")
     context = context if isinstance(context, dict) else {}
     profile = workflow.get("profile")
@@ -61,12 +69,14 @@ def _setup(workflow: dict, review: dict, weight: float | None) -> tuple[dict, di
     if start:
         shape = [dict(step, temperature=round(temp - start, 4)) for temp, step in zip(temperatures, steps)]
     grind = _text(review.get("grind_setting", imported_setting(context.get("grinderSetting"))))
+    target = _positive(context.get("targetDoseWeight"))
+    dose, source = recorded_dose(review.get("dose_g"), annotated_dose, target)
     setup = {
         "batch": _text(review.get("coffee_batch") or context.get("beanBatchId") or context.get("coffeeName")),
         "grinder": _text(review.get("grinder") or context.get("grinderModel") or context.get("grinderId")),
         "grind": grind, "temperature": start, "temperatures": temperatures if start else [],
-        "dose": _positive(review.get("dose_g", context.get("targetDoseWeight"))),
-        "dose_source": "manual" if "dose_g" in review else "target",
+        "dose": dose or target,
+        "dose_source": source or "target",
         "yield_g": _positive(review.get("yield_g", weight)),
         "yield_source": "manual" if "yield_g" in review else "annotation",
         "target_yield": _positive(context.get("targetYield")),
@@ -114,7 +124,7 @@ def _groups(db: sqlite3.Connection, samples: list[Sample], current: dict, fixed:
     rows = db.execute(
         """SELECT r.id, json_extract(r.canonical_json, '$.workflow') AS workflow,
                   json_extract(r.canonical_json, '$.stopReason') AS stop_reason, s.review_json, s.actual_yield,
-                  s.linked_batch, s.mill, s.dial
+                  s.linked_batch, s.mill, s.dial, s.actual_dose_weight
            FROM json_each(?) ids JOIN source_shot_revisions r ON r.id = ids.value
            JOIN lab_shots s ON s.current_revision_id = r.id""",
         (json.dumps(list(by_id)),),
@@ -125,7 +135,7 @@ def _groups(db: sqlite3.Connection, samples: list[Sample], current: dict, fixed:
         if row["stop_reason"] in INTERRUPTIONS:
             continue
         review = with_linked_batch(json.loads(row["review_json"]), row["linked_batch"], row["mill"], row["dial"])
-        setup, controls = _setup(json.loads(row["workflow"]), review, row["actual_yield"])
+        setup, controls = _setup(json.loads(row["workflow"]), review, row["actual_yield"], row["actual_dose_weight"])
         if controls != fixed or not all(setup[key] for key in PARAMETERS):
             continue
         if not setup["yield_g"] or _yield_off(setup) or PREPARATION.intersection(review.get("observations", [])):
@@ -183,7 +193,9 @@ def suggest(db: sqlite3.Connection, shot: dict, review: dict, weight: float | No
         return {"status": "unsupported"}
     if shot.get("stopReason") in INTERRUPTIONS:
         return {"status": "interrupted"}
-    current, fixed = _setup(workflow, review, weight)
+    annotations = shot.get("annotations")
+    dose = annotations.get("actualDoseWeight") if isinstance(annotations, dict) else None
+    current, fixed = _setup(workflow, review, weight, dose)
     result = {"current": current, "minimum": MIN_GROUP,
               "missing": [key for key in ("batch", "grinder", *PARAMETERS, "target_yield", "yield_g") if not current[key]]}
     priority = _priorities(review.get("observations", []), current)

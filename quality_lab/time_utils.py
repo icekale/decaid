@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 
 def parse_iso_datetime(value: Any) -> datetime | None:
@@ -21,6 +22,16 @@ def parse_iso_datetime(value: Any) -> datetime | None:
     try:
         return parsed.astimezone(timezone.utc)
     except (ValueError, OverflowError):
+        return None
+
+
+def local_datetime(value: Any, zone: ZoneInfo) -> datetime | None:
+    stamp = parse_iso_datetime(value)
+    if not stamp or not stamp.tzinfo:
+        return None
+    try:
+        return stamp.astimezone(zone)
+    except OverflowError:
         return None
 
 

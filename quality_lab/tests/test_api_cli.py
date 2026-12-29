@@ -214,6 +214,11 @@ def test_optional_periodic_sync_recovers_after_error_and_stops_on_close(db, db_p
     assert not thread.is_alive()
 
 
+def test_missing_timezone_data_reports_installation_hint():
+    with pytest.raises(ConfigError, match='tzdata'):
+        load_config({'QUALITY_LAB_TIMEZONE': 'Missing/Timezone'})
+
+
 def test_sync_interval_defaults_off_and_rejects_invalid_values():
     assert load_config({}).sync_interval_seconds == 0
     for invalid in ("bad", "-1", "2.5"):

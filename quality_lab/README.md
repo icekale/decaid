@@ -1,14 +1,14 @@
-# Decaid Quality Lab (Phase 6.3)
+# Decaid Quality Lab (Phase 7.3)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
-Docker container or a Python 3.11+ process with a CLI and HTTP API. Python uses only the standard
-library at runtime. The [design](../doc/plans/archive/quality-lab-phase-1/design.md) describes
+Docker container or a Python 3.11+ process with a CLI and HTTP API. It uses the Python standard
+library and IANA time zone data. The [design](../doc/plans/archive/quality-lab-phase-1/design.md) describes
 the telemetry and revision boundaries. The [web design](../doc/plans/archive/quality-lab-web/design.md)
 covers the Chinese history browser, interactive chart and local review queue.
 
 Open **http://127.0.0.1:8787/** after starting the service. Select **同步历史** for manual sync. Existing
-histories open offline as well. Choose **未标注** in the status filter to work through a queue.
+histories open offline as well. Open **萃取历史** and choose **未标注** in the status filter to work through a queue.
 Hover, tap or use the arrow keys on the chart to inspect individual samples. Drag to zoom and
 select **全程** to reset. A dashed line follows the active pump target. Missing values break
 the line and gaps longer than both 0.8 seconds and three median sample intervals are shaded.
@@ -19,9 +19,46 @@ chart. The stricter duration and process rules below still use the original fram
 For a pending shot, explicitly select **纳入分析** or **排除样本** to enable saving. Enter any
 observations and select **保存并下一杯**. The history header counts the current results. With
 filters cleared, it also shows how many shots have a confirmed review.
-**标注历史** restores an earlier review by saving a new version. Clearing a review records a
+**标注历史** restores a confirmed review by saving a new version. For a setup-only version,
+**将参数填入草稿** copies its setup fields into the current draft for review before saving. Clearing a review records a
 new empty version. The default export includes each active shot's latest local review, including
 excluded and pending rows. Choose the desired review state before using an export for analysis.
+
+## Overview, batch organization and experiments
+
+**总览** opens on all active history. Today and the last 7, 30 or 90 calendar days include
+today in the configured time zone. Shots without an explicit time offset stay in all-time
+counts and are omitted from daily series, age calculations, grouping and experiment matching.
+Dates later than today appear in the all-time view with a device clock warning.
+Select a count, bar, date or distribution to see its records. Effective samples follow the
+diagnostics eligibility rules. Trends use daily means except counts, summed bean consumption
+and the rolling median absolute deviation of durations for one recipe (5–10 shots within
+the selected period). Empty measurements stay missing. Manual doses take precedence over
+source annotations. An annotation equal to the target is labeled as an estimate. An absent
+dose contributes neither weight nor ratio. The stability list uses the latest ten dated samples
+per batch, recipe and grinder in the selected period. The active bean card uses its full history.
+
+**批量整理** groups shots by recipe, targets, source coffee and grinder settings, then suggests
+unassigned shots at most two calendar days apart and spanning up to 14 days within each group.
+Review pressure, flow and resistance ranges before choosing a group. Dismissing a suggestion
+applies to the current tab. Select shots across pages and preview a fill or exclusion. An
+existing requested field skips the entire shot. Only pending shots can be excluded in bulk.
+Filling setup preserves review state and existing scores. **优先品饮** prioritizes recent
+unrated shots, deviations, unrepresented settings, golden shots and curves scoring at least
+90 against the latest golden reference within the same batch and recipe.
+
+In **调参实验**, choose a baseline or start from **调参建议**. Set one target, adjust the machine
+manually and sync the next shot. Each source supports one open trial. Only new eligible shots
+first imported after the start and extracted after the baseline and at or after the start
+can appear. The UI counts newly imported shots between the baseline and start so you can check
+device clocks. Adding a score or tasting note preserves the baseline snapshot and allows pairing.
+Changing the setup, eligibility or source revision blocks pairing. For experiments and advice,
+the dose comes from the manual review, then a positive source annotation, then the workflow target.
+An annotation equal to the target is displayed as a target. Process candidates in order, skipping unrelated shots.
+Confirm a match explicitly. Missing controls, multiple changes and dial settings inferred
+from a bean record require a second confirmation. The comparison freezes both snapshots,
+flags later edits and removals, and accepts a separate personal verdict. One pair describes
+the observed change. A verdict never populates a tasting score. See the [Phase 7 design](../doc/plans/archive/quality-lab-phase-7/design.md).
 
 ## Comparison and personal baseline
 
@@ -105,7 +142,7 @@ recomputes the advice on the next read. All adjustments are manual trials.
   for a coincidental match. Confirm observations by tasting. Use the reference to compare curves.
 - Use a recorded dial setting, change the dose by at most 0.5 g, or shift every profile step
   by the same amount up to 1 °C. Imported dial zero needs confirmation in the editor. Compare
-  manually measured doses only with measured doses, and workflow targets only with targets.
+  doses within the same source category (manual, source annotation or workflow target).
   Manual yield takes precedence over annotated yield. Temperature comes from profile steps.
   Decimal dial values such as 2.5, 2.50 and 2,5 share a group. Models and dial markings
   can vary. Shared names can group separate batches or grinders.
@@ -211,6 +248,8 @@ to the complete shot records, including annotations, with no built-in authentica
 ## Run with Python
 
 Run from the repository root. A local Decaid process normally listens on port 8080.
+Windows package installs include `tzdata`. When running directly from source on Windows or
+a system without an IANA time zone database, run `python -m pip install tzdata` first.
 
 ```bash
 export DECAID_BASE_URL=http://127.0.0.1:8080
@@ -234,6 +273,7 @@ write in the destination directory. Omitting `--output` writes the export to std
 | `QUALITY_LAB_DISCOVERY_PORT` | `8080` | Decaid API port used during discovery. |
 | `QUALITY_LAB_DISCOVERY_TIMEOUT_SECONDS` | `0.5` | Per-host discovery timeout. |
 | `QUALITY_LAB_SOURCE_ID` | `decaid-local` | Give each Decaid instance its own stable ID. Reusing one ID across devices reconciles their records as a single history. |
+| `QUALITY_LAB_TIMEZONE` | `Asia/Shanghai` | Installed IANA zone for the dashboard, browser calendar filters, trial display and bean age. |
 | `QUALITY_LAB_SYNC_INTERVAL_SECONDS` | `0` | Manual sync by default. A positive integer starts a full sync at server startup and sets the wait after each attempt, including failures. |
 | `QUALITY_LAB_INCREMENTAL_INTERVAL_SECONDS` | `0` | Set `10` to check for saved shots every ten seconds. Works with an explicit URL or LAN discovery. |
 | `DECAID_API_TOKEN` | Unset | Optional bearer token for explicit URLs only. Discovery and its history requests are anonymous. For remote token use, configure an HTTPS source. Plain HTTP sends the bearer in clear text and logs a warning. |
@@ -284,6 +324,11 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/api/v1/diagnostics` | History counts and timestamped findings, attention first |
 | GET | `/api/v1/tastings` | Eligible unrated shots with recorded and manual weights, newest first |
 | GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
+| GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups and active bean |
+| GET, POST | `/api/v1/batches` | List operations or apply a previewed operation |
+| POST | `/api/v1/batches/preview` | Check shot identities and return eligible IDs, skipped reasons and token |
+| POST | `/api/v1/batches/undo` | Append compensating reviews for one operation |
+| GET, POST | `/api/v1/experiments` | List trials and candidates or start, skip, pair, give feedback or cancel |
 | POST | `/api/v1/beans` | Save a batch and select or deactivate the current batch |
 | GET | `/api/v1/source-shots/{id}/golden` | Reference, similarity, channel and phase errors, duration differences, band and nearest shots |
 | GET | `/api/v1/source-shots/{id}/review` | Context, curve, features, rules, reviews, comparison metrics, baseline, estimate and adjustment advice |
@@ -306,7 +351,7 @@ sync returns 200 with `status` set to `partial` and per-shot errors.
 
 Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
 bound to loopback. Source credentials are supplied to the Python client through its environment.
-The first launch upgrades v1 or v2 to schema v3 and indexes existing revisions in one transaction.
+The first launch upgrades v1–v3 to schema v4 and indexes existing revisions in one transaction.
 Back up the SQLite database before upgrading. To return to a previous release, restore its
 backup and matching image. Review responses now include `diagnostics`, `bean` and `golden_match`.
 
@@ -322,6 +367,7 @@ History accepts `q` (coffee, roaster, batch, profile, grinder, setting or ID), `
 (inclusive recorded dates, YYYY-MM-DD), `min_rating`, `min_pressure` and `min_flow` (mean absolute
 setpoint errors in bar and mL/s), `quality` (incomplete, tasting or golden), `state` (pending, accepted, stale or excluded),
 `sort` (newest, oldest, rating, consistency, pressure or flow), `limit`, `offset` and `include_deleted`.
+Use `local_dates=true` for dates in the configured time zone, as in the browser.
 `focus` selects the page containing the specified shot within those results. `next_id` identifies
 the first shot of the following page, if present.
 
@@ -358,7 +404,8 @@ and `expected_version` respectively. Send the complete replacement review or `nu
 }
 ```
 
-Only the review state (accepted or excluded) is required. Optional fields include rating (0–10),
+Single-shot writes accept a confirmed review (state `accepted` or `excluded`) or `null` to clear it.
+Only batch operations can store a pending review with setup fields. Optional fields for confirmed reviews include rating (0–10),
 repeat (boolean), six sensory values (integers 1–5), flavor, observation and data issue tags,
 manual dose and yield (g), TDS and EY (%) and a plain text note (up to 4,000 characters).
 Optional `coffee_batch`, `grinder` and `grind_setting` are printable, nonblank strings up to
@@ -371,6 +418,32 @@ Drafts live in the current tab. During publication the writer waits up to one se
 previous review stale until reconfirmed. An annotation-only change keeps the prior review state.
 Soft-deleted shots retain read-only review history. JSON export schema v2 adds `local_review`.
 CSV adds `local_*` columns. Imported annotations and local values keep independent provenance.
+
+### Batch and trial writes
+
+Send JSON with the same origin and size constraints as reviews. Copy identities from the
+overview. For a batch preview include 1–200 distinct shots and either nonempty setup fields
+or `{"state":"excluded"}` in `changes`.
+
+```json
+{"source_instance":"decaid-local","shots":[{"source_shot_id":"a","current_revision_id":42,"version":0}],"changes":{"coffee_batch":"spring","grinder":"K6"}}
+```
+
+Resend the same body with the preview `token` to apply. Send `source_instance` and `token`
+to undo. Identical retries return the existing receipt. A revised, deleted or edited member
+causes a 409 and rolls back the entire write. Re-read and preview the current selection.
+
+```json
+{"action":"start","source_instance":"decaid-local","id":"trial-42","before":{"source_shot_id":"a","current_revision_id":42,"version":1},"parameter":"grind","target":"3.4"}
+```
+
+Choose a unique trial ID. Targets are strings for `grind`, grams for `dose` and first-step °C
+for `temperature`. An optional `suggestion` object records the parameter and target shown by
+the client. Subsequent actions include the source, trial ID and current trial `version`.
+Use `skip` or `pair` with the first candidate's `token`. Pairing a flagged candidate also requires
+`acknowledge: true`. Use `feedback` with `result` (`better`, `slightly`, `same`, `worse`) and optional
+`note`, or `cancel` to close an open trial. Reload after a 409. Trial snapshots and batch
+receipts are local to the database. The shot export includes current review fields.
 
 ## Full read-only synchronization
 
@@ -439,5 +512,5 @@ Scheduled syncs never confirm a held batch.
 
 From the repository root with Python 3.11+ and pytest installed, run
 `python3 -m pytest -q quality_lab/tests`. Tests use a local HTTP fixture and temporary SQLite files.
-Run `node --test quality_lab/tests/assistant.test.mjs` with Node 22.7+ for local question
-routing, follow-ups, evidence and scoring gates.
+Run `node --test quality_lab/tests/*.test.mjs` with Node 22.7+ for dashboard calculations,
+calendar boundaries, local question routing, follow-ups, evidence and scoring gates.

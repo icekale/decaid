@@ -80,7 +80,7 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     except DecaidClientError as exc:
         _print_error(str(exc))
         return 2
-    connection = connect(config.db_path)
+    connection = connect(config.db_path, config.timezone)
     try:
         init_db(connection)
         summary = perform_sync(connection, client, config.source_id, confirm_deletions=args.confirm_deletions)
@@ -116,7 +116,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
         ):
             _print_error("export path conflicts with the Quality Lab database")
             return 2
-    connection = connect(config.db_path)
+    connection = connect(config.db_path, config.timezone)
     try:
         init_db(connection)
         content, _ = render_export(
@@ -152,7 +152,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         _print_error(str(exc))
         return 2
-    connection = connect(config.db_path)
+    connection = connect(config.db_path, config.timezone)
     try:
         init_db(connection)
     finally:

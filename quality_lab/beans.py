@@ -99,7 +99,7 @@ def save(db: sqlite3.Connection, source: str, payload: dict) -> dict:
 
 
 def link_new(db: sqlite3.Connection, source: str, key: str) -> None:
-    row = db.execute("""SELECT s.shot_timestamp, b.details, a.since, s.grinder FROM lab_shots s
+    row = db.execute("""SELECT s.shot_timestamp, local_day(s.shot_timestamp) AS day, b.details, a.since, s.grinder FROM lab_shots s
                         JOIN bean_selection a USING (source_instance)
                         JOIN bean_batches b ON b.source_instance=a.source_instance AND b.batch=a.active
                         WHERE s.source_instance=? AND s.source_shot_id=? AND s.eligible AND s.lot IS NULL
@@ -110,17 +110,17 @@ def link_new(db: sqlite3.Connection, source: str, key: str) -> None:
     if stamp is None or stamp.tzinfo is None or stamp < parse_iso_datetime(row["since"]):
         return
     bean = json.loads(row["details"])
-    if bean.get("roast_date", "") > row["shot_timestamp"][:10]:
+    if not row["day"] or bean.get("roast_date", "") > row["day"]:
         return
     grinder = bean.get("grinder")
     dial = bean.get("grind_setting") if not row["grinder"] or row["grinder"] == grinder else None
     db.execute("INSERT INTO bean_links VALUES (?, ?, ?, ?, ?)", (source, key, bean["batch"], grinder, dial))
 
 
-def _age(stamp: str, roast_date: str | None) -> int | None:
-    if stamp and roast_date:
+def _age(day: str | None, roast_date: str | None) -> int | None:
+    if day and roast_date:
         try:
-            days = (date.fromisoformat(stamp[:10]) - date.fromisoformat(roast_date)).days
+            days = (date.fromisoformat(day) - date.fromisoformat(roast_date)).days
         except ValueError:
             return None
         if days >= 0:
@@ -129,14 +129,15 @@ def _age(stamp: str, roast_date: str | None) -> int | None:
 
 
 def detail(db: sqlite3.Connection, source: str, key: str) -> dict:
-    row = db.execute("SELECT * FROM lab_shots WHERE source_instance=? AND source_shot_id=?", (source, key)).fetchone()
+    row = db.execute("""SELECT *, local_day(shot_timestamp) AS day FROM lab_shots
+                        WHERE source_instance=? AND source_shot_id=?""", (source, key)).fetchone()
     origin = None
     if json.loads(row["review_json"] or "{}").get("coffee_batch"):
         origin = "manual"
     elif row["lot"]:
         origin = "automatic" if row["linked_batch"] else "source"
     return {"batch": row["lot"], "origin": origin, "name": row["bean_name"], "roaster": row["bean_roaster"],
-            "age": _age(row["shot_timestamp"], row["roast_date"]), "linked_batch": row["linked_batch"],
+            "age": _age(row["day"], row["roast_date"]), "linked_batch": row["linked_batch"],
             "grinder": row["mill"], "grind_setting": row["dial"], "eligible": bool(row["eligible"])}
 
 
@@ -158,14 +159,15 @@ def book(db: sqlite3.Connection, source: str) -> dict:
         "SELECT * FROM bean_batches WHERE source_instance=? ORDER BY batch", (source,))}
     groups = defaultdict(list)
     for row in db.execute("""SELECT lot,coffee,roaster,source_shot_id,shot_timestamp,profile_title,duration_seconds,
-                                    rating,mill,dial,actual_dose_weight,actual_yield,review_json,golden,recipe
+                                    rating,mill,dial,actual_dose_weight,actual_yield,review_json,golden,recipe,
+                                    local_day(shot_timestamp) AS day
                              FROM lab_shots WHERE source_instance=? AND eligible AND lot IS NOT NULL
                              ORDER BY coalesce(shot_timestamp_utc,shot_timestamp) DESC,source_shot_id""", (source,)):
         lot = row["lot"]
         record = records.setdefault(lot, {"batch": lot, "name": row["coffee"] or lot, "roaster": row["roaster"]})
         review = json.loads(row["review_json"] or "{}")
         groups[lot].append({"source_shot_id": row["source_shot_id"], "shot_timestamp": row["shot_timestamp"],
-                            "age": _age(row["shot_timestamp"], record.get("roast_date")), "duration_seconds": row["duration_seconds"],
+                            "age": _age(row["day"], record.get("roast_date")), "duration_seconds": row["duration_seconds"],
                             "profile": display_name(row["profile_title"]), "recipe": row["recipe"],
                             "rating": row["rating"], "grinder": row["mill"],
                             "grind_setting": row["dial"], "golden": bool(row["golden"]),

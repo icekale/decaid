@@ -5,8 +5,9 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from zoneinfo import ZoneInfo
 
-from . import advice, beans, diagnostics, golden, insights, prediction, reviews
+from . import advice, batches, beans, diagnostics, experiments, golden, insights, prediction, reviews
 from .canonical import canonical_json
 from .features import (
     EXTRACTOR_VERSION,
@@ -18,9 +19,9 @@ from .features import (
 )
 from .profiles import display_name
 from .rules import evaluate
-from .time_utils import parse_iso_datetime, to_utc_iso
+from .time_utils import local_datetime, parse_iso_datetime, to_utc_iso
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS source_shots (
@@ -126,12 +127,19 @@ CREATE TABLE IF NOT EXISTS sync_state (
 """
 
 
-def connect(db_path: str | Path) -> sqlite3.Connection:
+def connect(db_path: str | Path, timezone: str = "Asia/Shanghai") -> sqlite3.Connection:
+    zone = ZoneInfo(timezone)
+
+    def local_day(stamp):
+        local = local_datetime(stamp, zone)
+        return local.date().isoformat() if local else None
+
     path_text = str(db_path)
     if path_text != ":memory:":
         Path(path_text).expanduser().parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path_text, timeout=30.0, isolation_level=None)
     connection.row_factory = sqlite3.Row
+    connection.create_function("local_day", 1, local_day, deterministic=True)
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 30000")
     if path_text != ":memory:":
@@ -148,7 +156,8 @@ def init_db(connection: sqlite3.Connection) -> None:
     with connection:
         if version < SCHEMA_VERSION:
             connection.executescript("BEGIN IMMEDIATE;" + SCHEMA_SQL + reviews.SCHEMA_SQL
-                                     + diagnostics.SCHEMA_SQL + beans.SCHEMA_SQL)
+                                     + diagnostics.SCHEMA_SQL + beans.SCHEMA_SQL + batches.SCHEMA_SQL
+                                     + experiments.SCHEMA_SQL)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         missing = connection.execute(
             """SELECT r.id FROM source_shot_revisions r

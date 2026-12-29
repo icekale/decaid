@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, beans, diagnostics, golden, reviews
+from . import __version__, batches, beans, diagnostics, experiments, golden, overview, reviews
 from .canonical import strict_json_loads
 
 from .client import DecaidClient, DecaidClientError
@@ -43,6 +43,12 @@ ASSETS = {
     "/ui/style.css": ("style.css", "text/css"),
     "/ui/app.js": ("app.js", "text/javascript"),
     "/ui/lab.js": ("lab.js", "text/javascript"),
+    "/ui/overview.js": ("overview.js", "text/javascript"),
+    "/ui/workspace.js": ("workspace.js", "text/javascript"),
+    "/ui/trials.js": ("trials.js", "text/javascript"),
+    "/ui/organize.js": ("organize.js", "text/javascript"),
+    "/ui/dashboard.js": ("dashboard.js", "text/javascript"),
+    "/ui/workspace.css": ("workspace.css", "text/css"),
     "/ui/assistant.js": ("assistant.js", "text/javascript"),
     "/ui/findings.js": ("findings.js", "text/javascript"),
     "/ui/chart.js": ("chart.js", "text/javascript"),
@@ -54,7 +60,7 @@ def _restore_source_id(config: Config) -> str:
     if str(config.db_path) == ":memory:":
         return config.source_id
     try:
-        with closing(connect(config.db_path)) as connection:
+        with closing(connect(config.db_path, config.timezone)) as connection:
             rows = connection.execute(
                 "SELECT DISTINCT source_instance FROM source_shots ORDER BY source_instance"
             ).fetchall()
@@ -218,10 +224,13 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/history":
             self._history(query)
             return
-        readers = {"/api/v1/diagnostics": diagnostics.analyze, "/api/v1/beans": beans.book,
+        readers = {"/api/v1/batches": batches.history,
+                   "/api/v1/experiments": experiments.history,
+                   "/api/v1/overview": lambda db, source: overview.overview(db, source, self.config.timezone),
+                   "/api/v1/diagnostics": diagnostics.analyze, "/api/v1/beans": beans.book,
                    "/api/v1/tastings": beans.tastings}
         if path in readers:
-            with closing(connect(self.config.db_path)) as db, db:
+            with closing(connect(self.config.db_path, self.config.timezone)) as db, db:
                 db.execute("BEGIN")
                 result = readers[path](db, self.source_id)
             self._send_json(200, result)
@@ -255,7 +264,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         ):
             shot_id = urllib.parse.unquote(parts[4])
             if len(parts) == 6 and parts[5] == "golden":
-                with closing(connect(self.config.db_path)) as db, db:
+                with closing(connect(self.config.db_path, self.config.timezone)) as db, db:
                     db.execute("BEGIN")
                     try:
                         result = golden.match(db, self.source_id, shot_id)
@@ -278,6 +287,12 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         raise ApiError(404, "not_found", "route not found")
 
     def _handle_post(self, path: str, query: dict[str, list[str]]) -> None:
+        operations = {"/api/v1/batches/preview": batches.preview, "/api/v1/batches": batches.apply,
+                      "/api/v1/experiments": experiments.save,
+                      "/api/v1/batches/undo": batches.undo}
+        if path in operations:
+            self._review(None, query, operations[path])
+            return
         if path == "/api/v1/beans":
             self._review(None, query)
             return
@@ -293,6 +308,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             return
         if path in (
             "/api/v1/history",
+            "/api/v1/overview",
             "/api/v1/diagnostics",
             "/api/v1/tastings",
             "/health",
@@ -311,11 +327,11 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         limit = _parse_int(query, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT)
         offset = _parse_int(query, "offset", 0, 0, 2**31 - 1)
         filters = {name: values[0] for name, values in query.items() if values[0]}
-        with closing(connect(self.config.db_path)) as db, db:
+        with closing(connect(self.config.db_path, self.config.timezone)) as db, db:
             db.execute("BEGIN")
             try:
                 page = reviews.history(db, self.source_id, filters, limit, offset,
-                                       _parse_bool(query, "include_deleted"))
+                                       _parse_bool(query, "include_deleted"), local_dates=_parse_bool(query, "local_dates"))
             except ValueError as exc:
                 raise ApiError(400, "invalid_parameter", str(exc)) from None
         self._send_json(200, page)
@@ -335,10 +351,16 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid_length", "incomplete body")
         return strict_json_loads(data)
 
-    def _review(self, shot_id: str | None, query: dict[str, list[str]]) -> None:
+    def _review(self, shot_id: str | None, query: dict[str, list[str]], operation=None) -> None:
         try:
-            with closing(connect(self.config.db_path)) as db:
-                if shot_id is None:
+            with closing(connect(self.config.db_path, self.config.timezone)) as db:
+                if operation:
+                    payload = self._read_review()
+                    with db:
+                        db.execute("PRAGMA busy_timeout=1000")
+                        db.execute("BEGIN" if operation is batches.preview else "BEGIN IMMEDIATE")
+                        result = operation(db, self.source_id, payload)
+                elif shot_id is None:
                     result = beans.save(db, self.source_id, self._read_review())
                 elif self.command == "POST":
                     result = reviews.save(db, self.source_id, shot_id, self._read_review())
@@ -412,7 +434,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
 
     def _handle_health(self) -> None:
         source = self.source_id
-        connection = connect(self.config.db_path)
+        connection = connect(self.config.db_path, self.config.timezone)
         try:
             row = connection.execute("PRAGMA user_version").fetchone()
             schema_version = int(row[0]) if row is not None else None
@@ -434,6 +456,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
                 "version": __version__,
                 "schema_version": SCHEMA_VERSION,
                 "database_schema_version": schema_version,
+                "timezone": self.config.timezone,
                 "source_instance": source,
                 "last_sync": last_sync,
                 "sync_configured": bool(self.config.base_url or self.config.discovery_subnets),
@@ -446,7 +469,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         limit = _parse_int(query, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT)
         offset = _parse_int(query, "offset", 0, 0, 2**31 - 1)
         include_deleted = _parse_bool(query, "include_deleted")
-        connection = connect(self.config.db_path)
+        connection = connect(self.config.db_path, self.config.timezone)
         try:
             total, items = list_source_shots(
                 connection,
@@ -470,7 +493,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
 
     def _handle_shot_detail(self, shot_id: str, query: dict[str, list[str]]) -> None:
         include_deleted = _parse_bool(query, "include_deleted")
-        connection = connect(self.config.db_path)
+        connection = connect(self.config.db_path, self.config.timezone)
         try:
             detail = get_source_shot_detail(
                 connection,
@@ -486,7 +509,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
 
     def _handle_shot_features(self, shot_id: str, query: dict[str, list[str]]) -> None:
         include_deleted = _parse_bool(query, "include_deleted")
-        connection = connect(self.config.db_path)
+        connection = connect(self.config.db_path, self.config.timezone)
         try:
             payload = get_source_shot_features(
                 connection,
@@ -502,7 +525,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
 
     def _handle_shot_assessment(self, shot_id: str, query: dict[str, list[str]]) -> None:
         include_deleted = _parse_bool(query, "include_deleted")
-        connection = connect(self.config.db_path)
+        connection = connect(self.config.db_path, self.config.timezone)
         try:
             payload = get_source_shot_assessment(
                 connection,
@@ -524,7 +547,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             )
         include_deleted = _parse_bool(query, "include_deleted")
         now = utc_now_iso()
-        connection = connect(self.config.db_path)
+        connection = connect(self.config.db_path, self.config.timezone)
         try:
             content, content_type = render_export(
                 connection,
@@ -586,7 +609,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
 
 def _run_sync(config: Config, url: str, source: str, confirm_deletions: str | None = None) -> dict[str, Any]:
     client = DecaidClient(url, config.api_token if config.base_url else None)
-    with closing(connect(config.db_path)) as connection:
+    with closing(connect(config.db_path, config.timezone)) as connection:
         return perform_sync(connection, client, source, confirm_deletions=confirm_deletions)
 
 
@@ -646,7 +669,7 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
             token = self.config.api_token if self.config.base_url else None
             client = DecaidClient(url, token, max_retries=0)
             self._incremental = IncrementalSync(client, source)
-        with closing(connect(self.config.db_path)) as db:
+        with closing(connect(self.config.db_path, self.config.timezone)) as db:
             result = self._incremental.poll(db)
         checked = utc_now_iso()
         status = {
