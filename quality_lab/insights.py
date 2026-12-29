@@ -8,7 +8,7 @@ from heapq import nlargest
 
 from .features import EXTRACTOR_VERSION
 from .profiles import is_maintenance
-from .time_utils import parse_iso_datetime
+from .time_utils import parse_iso_datetime, to_utc_iso
 
 MIN_SAMPLES = 5
 _INDEX = """
@@ -64,35 +64,34 @@ def _prior_shots(db: sqlite3.Connection, source: str, current: sqlite3.Row,
     before = parse_iso_datetime(current["shot_timestamp"])
     if not title or not title.strip() or is_maintenance(title) or before is None:
         return []
-    rows = db.execute(
-        _INDEX + """ AND profile_title = ? AND soft_deleted_at IS NULL AND complete = 1
-                      AND state IN ('accepted', 'pending') AND (state = 'accepted' OR ? = 0)
-                      AND coalesce(json_array_length(review_json, '$.issues'), 0) = 0
-                      AND yield_status != 'invalid'
-                      AND (actual_yield IS NULL OR actual_yield > 0)
-                      AND (shot_timestamp_utc IS NULL) = ?""",
-        (source, title, accepted_only, before.tzinfo is None),
-    )
-    earlier = (
-        (timestamp, row["source_shot_id"], row)
-        for row in rows
-        if (timestamp := parse_iso_datetime(row["shot_timestamp"])) is not None
-        and timestamp.tzinfo == before.tzinfo and timestamp < before
-    )
-    selected = list(reversed(nlargest(window, earlier)))
+    query = _INDEX + """ AND profile_title = ? AND soft_deleted_at IS NULL AND complete = 1
+                         AND state IN ('accepted', 'pending') AND (state = 'accepted' OR ? = 0)
+                         AND coalesce(json_array_length(review_json, '$.issues'), 0) = 0
+                         AND yield_status != 'invalid' AND (actual_yield IS NULL OR actual_yield > 0)"""
+    args = (source, title, accepted_only)
+    if before.tzinfo:
+        selected = db.execute(query + """ AND shot_timestamp_utc < ?
+                               ORDER BY shot_timestamp_utc DESC, source_shot_id DESC LIMIT ?""",
+                              (*args, to_utc_iso(before), window)).fetchall()
+    else:
+        rows = db.execute(query + " AND shot_timestamp_utc IS NULL", args)
+        earlier = ((stamp, row["source_shot_id"], row) for row in rows
+                   if (stamp := parse_iso_datetime(row["shot_timestamp"])) is not None
+                   and stamp.tzinfo is None and stamp < before)
+        selected = [row for _, _, row in nlargest(window, earlier)]
     targets = db.execute(
         """SELECT r.id, CASE WHEN json_valid(f.features_json) THEN
                   json_extract(f.features_json, '$.targets.target_dose_weight.value') END
            FROM json_each(?) ids JOIN source_shot_revisions r ON r.id = ids.value
            JOIN shot_features f ON f.source_instance = r.source_instance AND f.source_shot_id = r.source_shot_id
              AND f.feature_input_hash = r.feature_input_hash AND f.extractor_version = ?""",
-        (json.dumps([row["current_revision_id"] for _, _, row in selected]), EXTRACTOR_VERSION),
+        (json.dumps([row["current_revision_id"] for row in selected]), EXTRACTOR_VERSION),
     )
     doses = dict(targets)
-    return [{"source_shot_id": key, "shot_timestamp": row["shot_timestamp"], "metrics": _metrics(row),
+    return [{"source_shot_id": row["source_shot_id"], "shot_timestamp": row["shot_timestamp"], "metrics": _metrics(row),
              "dose_matches_target": bool(row["actual_dose_weight"] and
                                          row["actual_dose_weight"] == doses.get(row["current_revision_id"]))}
-            for _, key, row in selected]
+            for row in reversed(selected)]
 
 
 def analyze(db: sqlite3.Connection, source: str, shot_id: str, window: int, accepted_only: bool) -> dict:

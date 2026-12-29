@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import logging
 import re
@@ -7,9 +9,13 @@ import sqlite3
 import threading
 import time
 import urllib.parse
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from typing import Any
 
 from . import (__version__, batches, beans, coach, diagnostics, experiments, golden, learning, llm, notify,
@@ -39,6 +45,8 @@ REDISCOVERY_DELAY_SECONDS = 60
 NOTIFY_INTERVAL_SECONDS = 5
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
+MAX_OVERVIEW_BYTES = 8 * 1024 * 1024
+JSON_TYPE = "application/json; charset=utf-8"
 UI = Path(__file__).with_name("ui")
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -63,6 +71,24 @@ ASSETS = {
     "/ui/learning.js": ("learning.js", "text/javascript"),
     "/ui/deeplink.js": ("deeplink.js", "text/javascript"),
 }
+
+
+@dataclass
+class _OverviewSnapshot:
+    key: tuple[str, str, str, int]
+    body: bytes
+    compressed: bytes | None = None
+
+
+def _json_bytes(payload: Any) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
+def _asset(path: Path, _mtime_ns: int, compressed: bool) -> tuple[bytes, str]:
+    body = path.read_bytes()
+    if compressed:
+        body = gzip.compress(body, compresslevel=6, mtime=0)
+    return body, f'"{hashlib.sha256(body).hexdigest()}"'
 
 
 def _restore_source_id(config: Config) -> str:
@@ -231,21 +257,21 @@ class QualityLabHandler(BaseHTTPRequestHandler):
                 self._send_json(200, llm.settings(db, self.config, self.source_id))
             return
         if path in ASSETS:
-            filename, mime = ASSETS[path]
-            self._send_bytes(200, (UI / filename).read_bytes(), mime + "; charset=utf-8")
+            self._send_asset(*ASSETS[path])
+            return
+        if path == "/api/v1/overview":
+            self._send_bytes(200, self.server.overview_body(), JSON_TYPE)
             return
         if path == "/api/v1/history":
             self._history(query)
             return
         readers = {"/api/v1/batches": batches.history,
                    "/api/v1/experiments": experiments.history,
-                   "/api/v1/overview": lambda db, source: overview.overview(db, source, self.config.timezone),
                    "/api/v1/diagnostics": diagnostics.analyze, "/api/v1/beans": beans.book,
                    "/api/v1/tastings": beans.tastings,
                    "/api/v1/learning": learning.summary}
         if path in readers:
-            with closing(connect(self.config.db_path, self.config.timezone)) as db, db:
-                db.execute("BEGIN")
+            with self.server.reader() as db:
                 result = readers[path](db, self.source_id)
             self._send_json(200, result)
             return
@@ -278,8 +304,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         ):
             shot_id = urllib.parse.unquote(parts[4])
             if len(parts) == 6 and parts[5] in ("golden", "similar"):
-                with closing(connect(self.config.db_path, self.config.timezone)) as db, db:
-                    db.execute("BEGIN")
+                with self.server.reader() as db:
                     try:
                         if parts[5] == "similar":
                             scopes = query.get("scope", ["recipe"])
@@ -350,8 +375,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         limit = _parse_int(query, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT)
         offset = _parse_int(query, "offset", 0, 0, 2**31 - 1)
         filters = {name: values[0] for name, values in query.items() if values[0]}
-        with closing(connect(self.config.db_path, self.config.timezone)) as db, db:
-            db.execute("BEGIN")
+        with self.server.reader() as db:
             try:
                 page = reviews.history(db, self.source_id, filters, limit, offset,
                                        _parse_bool(query, "include_deleted"), local_dates=_parse_bool(query, "local_dates"))
@@ -399,7 +423,9 @@ class QualityLabHandler(BaseHTTPRequestHandler):
 
     def _review(self, shot_id: str | None, query: dict[str, list[str]], operation=None) -> None:
         try:
-            with closing(connect(self.config.db_path, self.config.timezone)) as db:
+            connection = (self.server.reader() if self.command == "GET"
+                          else closing(connect(self.config.db_path, self.config.timezone)))
+            with connection as db:
                 if operation:
                     payload = self._read_review()
                     with db:
@@ -411,15 +437,13 @@ class QualityLabHandler(BaseHTTPRequestHandler):
                 elif self.command == "POST":
                     result = reviews.save(db, self.source_id, shot_id, self._read_review())
                 else:
-                    with db:
-                        db.execute("BEGIN")
-                        window = _parse_int(query, "window", 30, 10, 100)
-                        if window not in (10, 30, 100):
-                            raise ApiError(400, "invalid_parameter", "window must be 10, 30 or 100")
-                        result = review_detail(
-                            db, self.source_id, shot_id, _parse_bool(query, "include_deleted"),
-                            window=window, accepted_only=_parse_bool(query, "accepted_only"),
-                        )
+                    window = _parse_int(query, "window", 30, 10, 100)
+                    if window not in (10, 30, 100):
+                        raise ApiError(400, "invalid_parameter", "window must be 10, 30 or 100")
+                    result = review_detail(
+                        db, self.source_id, shot_id, _parse_bool(query, "include_deleted"),
+                        window=window, accepted_only=_parse_bool(query, "accepted_only"),
+                    )
         except ValueError as exc:
             raise ApiError(400, "invalid_review", str(exc)) from None
         except KeyError:
@@ -432,17 +456,48 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             raise
         self._send_json(200, result)
 
+    def _accepts_gzip(self) -> bool:
+        wildcard = False
+        for item in ",".join(self.headers.get_all("Accept-Encoding", [])).lower().split(","):
+            coding, separator, weight = item.partition(";")
+            match = re.fullmatch(r"q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)", weight.strip())
+            allowed = not separator or (match is not None and float(match[1]) > 0)
+            if coding.strip() == "gzip":
+                return allowed
+            if coding.strip() == "*":
+                wildcard = allowed
+        return wildcard
+
+    def _send_asset(self, filename: str, mime: str) -> None:
+        path = UI / filename
+        compressed = self._accepts_gzip()
+        body, etag = self.server.asset(path, path.stat().st_mtime_ns, compressed)
+        headers = {"ETag": etag, "Vary": "Accept-Encoding"}
+        if compressed:
+            headers["Content-Encoding"] = "gzip"
+        tags = ",".join(self.headers.get_all("If-None-Match", [])).split(",")
+        matched = any(tag.strip().removeprefix("W/") in ("*", etag) for tag in tags)
+        self._send_bytes(304 if matched else 200, body, mime + "; charset=utf-8", headers,
+                         cache_control="private, no-cache")
+
     def _send_bytes(
         self,
         status: int,
         body: bytes,
         content_type: str,
         headers: dict[str, str] | None = None,
+        *,
+        cache_control: str = "no-store",
     ) -> None:
         self.send_response(status)
+        if self.command == "GET" and status == 200 and content_type == JSON_TYPE and len(body) >= 1024:
+            self.send_header("Vary", "Accept-Encoding")
+            if self._accepts_gzip():
+                body = self.server.compress_json(body)
+                self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -450,7 +505,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         for key, value in (headers or {}).items():
             self.send_header(key, value)
         self.end_headers()
-        if self.command != "HEAD":
+        if self.command != "HEAD" and status != 304:
             self.wfile.write(body)
 
     def _send_json(
@@ -459,10 +514,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         payload: Any,
         headers: dict[str, str] | None = None,
     ) -> None:
-        body = json.dumps(
-            payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")
-        ).encode("utf-8")
-        self._send_bytes(status, body, "application/json; charset=utf-8", headers)
+        self._send_bytes(status, _json_bytes(payload), JSON_TYPE, headers)
 
     def _send_api_error(
         self,
@@ -671,6 +723,14 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
         if config.ai_api_key and urllib.parse.urlsplit(config.ai_base_url).scheme == "http":
             LOGGER.warning("The configured AI endpoint uses unencrypted HTTP for the API key and request content")
         self.grids = similar.GridCache()
+        self.asset = lru_cache(maxsize=2 * len(ASSETS))(_asset)
+        self._reader_lock = threading.Lock()
+        self._idle_reader: sqlite3.Connection | None = None
+        self._idle_file_id = None
+        self._overview_lock = threading.Lock()
+        self._overview_db: sqlite3.Connection | None = None
+        self._overview_file_id = None
+        self._overview: _OverviewSnapshot | None = None
         source = (
             _restore_source_id(config)
             if not config.base_url and config.discovery_subnets
@@ -689,9 +749,102 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
             QualityLabHandler,
         )
 
+    def server_bind(self) -> None:
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     @property
     def active_source_id(self) -> str:
         return self._target[1]
+
+    def _file_id(self) -> tuple[int, int] | None:
+        if str(self.config.db_path) == ":memory:":
+            return None
+        stat = self.config.db_path.stat()
+        return stat.st_dev, stat.st_ino
+
+    def _new_reader(self) -> sqlite3.Connection:
+        db = connect(self.config.db_path, self.config.timezone, check_same_thread=False)
+        try:
+            db.execute("PRAGMA query_only = ON")
+            return db
+        except sqlite3.Error:
+            db.close()
+            raise
+
+    @contextmanager
+    def reader(self) -> Iterator[sqlite3.Connection]:
+        with self._reader_lock:
+            file_id = self._file_id()
+            db, self._idle_reader = self._idle_reader, None
+            if db is not None and self._idle_file_id != file_id:
+                db.close()
+                db = None
+        if db is None:
+            db = self._new_reader()
+        try:
+            with db:
+                db.execute("BEGIN")
+                yield db
+            with self._reader_lock:
+                if self._idle_reader is None and not self._stop_sync.is_set():
+                    self._idle_reader = db
+                    self._idle_file_id = file_id
+                    db = None
+        finally:
+            if db is not None:
+                db.close()
+
+    def compress_json(self, body: bytes) -> bytes:
+        snapshot = self._overview
+        if snapshot is None or snapshot.body is not body:
+            return gzip.compress(body, compresslevel=1, mtime=0)
+        with self._overview_lock:
+            if snapshot.compressed is not None:
+                return snapshot.compressed
+            compressed = gzip.compress(body, compresslevel=1, mtime=0)
+            if len(body) + len(compressed) <= MAX_OVERVIEW_BYTES:
+                snapshot.compressed = compressed
+            return compressed
+
+    def overview_body(self) -> bytes:
+        with self._overview_lock:
+            if self._stop_sync.is_set():
+                raise ApiError(503, "service_unavailable", "server shutting down")
+            source = self.active_source_id
+            zone = self.config.timezone
+            file_id = self._file_id()
+            if self._overview_db is not None and self._overview_file_id != file_id:
+                self._overview_db.close()
+                self._overview_db = None
+                self._overview = None
+            if self._overview_db is None:
+                self._overview_db = self._new_reader()
+                self._overview_file_id = file_id
+            db = self._overview_db
+            version = db.execute("PRAGMA data_version").fetchone()[0]
+            key = (source, zone, overview.today(zone), version)
+            if self._overview is not None and self._overview.key == key:
+                return self._overview.body
+            with db:
+                db.execute("BEGIN")
+                result = overview.overview(db, source, zone)
+            body = _json_bytes(result)
+            self._overview = _OverviewSnapshot(key, body) if len(body) <= MAX_OVERVIEW_BYTES else None
+            return body
+
+    def server_close(self) -> None:
+        self._stop_sync.set()
+        super().server_close()
+        with self._reader_lock:
+            if self._idle_reader is not None:
+                self._idle_reader.close()
+                self._idle_reader = None
+        with self._overview_lock:
+            if self._overview_db is not None:
+                self._overview_db.close()
+                self._overview_db = None
+                self._overview = None
 
     def sync_target(self) -> tuple[str | None, str]:
         if not self._target[0] and self.config.discovery_subnets:

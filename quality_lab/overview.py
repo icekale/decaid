@@ -91,6 +91,10 @@ def _golden_priorities(db: sqlite3.Connection, items: list[dict]) -> None:
                     item["similarity"] = result["similarity"]
 
 
+def today(timezone: str) -> str:
+    return datetime.now(ZoneInfo(timezone)).date().isoformat()
+
+
 def overview(db: sqlite3.Connection, source: str, timezone: str) -> dict:
     zone = ZoneInfo(timezone)
     reports = {r["source_shot_id"]: r for r in diagnostics.analyze(db, source)["items"]}
@@ -115,6 +119,6 @@ def overview(db: sqlite3.Connection, source: str, timezone: str) -> dict:
     active = db.execute("""SELECT b.details FROM bean_selection a JOIN bean_batches b
                            ON b.source_instance=a.source_instance AND b.batch=a.active
                            WHERE a.source_instance=?""", (source,)).fetchone()
-    return {"source_instance": source, "timezone": timezone, "today": datetime.now(zone).date().isoformat(),
+    return {"source_instance": source, "timezone": timezone, "today": today(timezone),
             "items": items, "groups": _groups(items), "sessions": sessions.snapshot(db, source),
             "active": json.loads(active[0]) if active else None}

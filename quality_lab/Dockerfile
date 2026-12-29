@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-alpine
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -6,7 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     QUALITY_LAB_HOST=0.0.0.0 \
     QUALITY_LAB_PORT=8787
 
-RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin qualitylab \
+RUN addgroup -S -g 10001 qualitylab \
+    && adduser -S -D -H -u 10001 -G qualitylab -h /app -s /sbin/nologin qualitylab \
     && mkdir -p /app/quality_lab /data \
     && chown qualitylab:qualitylab /data
 

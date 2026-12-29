@@ -1,8 +1,12 @@
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from threading import Event
 
-from quality_lab import beans, diagnostics, notify, reviews, store
+import pytest
+
+from quality_lab import beans, diagnostics, notify, overview, reviews, store
 from quality_lab.client import DecaidClient
 from quality_lab.sync import perform_sync
 from test_api_cli import SOURCE, _json, api
@@ -16,6 +20,89 @@ def get(base, path):
     code, _, data = _json(base + '/api/v1/' + path)
     assert code == 200, data
     return data
+
+
+def test_history_reuses_idle_reader_and_concurrent_requests_see_independent_snapshots(api, db, fake_decaid, monkeypatch):
+    base, _ = api
+    fake_decaid.shots = {'1': espresso(1)}
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    history = reviews.history
+    readers = []
+    started, resume = Event(), Event()
+
+    def read(connection, *args, **kwargs):
+        readers.append(connection)
+        page = history(connection, *args, **kwargs)
+        if len(readers) == 2:
+            started.set()
+            assert resume.wait(5)
+            assert history(connection, *args, **kwargs) == page
+        return page
+
+    monkeypatch.setattr(reviews, 'history', read)
+    first = get(base, 'history')
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(get, base, 'history')
+        try:
+            assert started.wait(5)
+            label(db, 1, 9)
+            assert get(base, 'history')['reviewed'] == 1
+        finally:
+            resume.set()
+        assert pending.result() == first
+    assert readers[0] is readers[1] and readers[2] is not readers[1]
+    assert get(base, 'history')['items'][0]['rating'] == 9
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='Windows locks open database files')
+def test_history_and_overview_reopen_replaced_database(api, db_path, fake_decaid):
+    base, _ = api
+    replacement = db_path.with_name('replacement.sqlite3')
+    fake_decaid.shots = {'1': espresso(1)}
+    with closing(store.connect(replacement)) as db:
+        store.init_db(db)
+        perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+
+    paths = ('history', 'overview')
+    assert [get(base, path)['items'] for path in paths] == [[], []]
+    replacement.replace(db_path)
+    assert [len(get(base, path)['items']) for path in paths] == [1, 1]
+    with closing(store.connect(db_path)) as db:
+        label(db, 1, 9)
+    assert [get(base, path)['items'][0]['rating'] for path in paths] == [9, 9]
+
+
+def test_overview_reuses_one_snapshot_until_commit_source_or_local_day_changes(api, db, fake_decaid, monkeypatch):
+    base, server = api
+    fake_decaid.shots = {'1': espresso(1)}
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    calls = []
+    build = overview.overview
+    now = datetime(2026, 1, 10, 15, 59, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    def counted(*args):
+        calls.append(1)
+        return build(*args)
+
+    monkeypatch.setattr(overview, 'datetime', Clock)
+    monkeypatch.setattr(overview, 'overview', counted)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: get(base, 'overview'), range(4)))
+    assert len(calls) == 1 and all(data == results[0] for data in results)
+    assert results[0]['today'] == '2026-01-10' and results[0]['items'][0]['rating'] is None
+    label(db, 1, 9)
+    assert get(base, 'overview')['items'][0]['rating'] == 9
+    now += timedelta(minutes=1)
+    assert get(base, 'overview')['today'] == '2026-01-11'
+    server._target = (server.config.base_url, 'other')
+    other = get(base, 'overview')
+    assert other['items'] == [] and other['source_instance'] == 'other'
+    assert len(calls) == 4
 
 
 def test_overview_calendar_coverage_and_missing_data(api, db, fake_decaid):
