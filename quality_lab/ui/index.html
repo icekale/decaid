@@ -436,10 +436,14 @@
   </dialog>
   <datalist id="lots"></datalist>
   <dialog id="grinderPicker" class="labDialog" aria-labelledby="grinderTitle">
-    <div class="bar"><h2 id="grinderTitle">磨豆机档案</h2><button data-close>取消</button></div>
-    <form id="grinderForm" class="bar">
-      <input type="search" id="grinderName" maxlength="120" aria-label="搜索或输入磨豆机名称" placeholder="搜索或输入新机型" autocomplete="off">
-      <button id="addGrinder" class="primary" disabled>保存并选用</button>
+    <div class="bar"><h2 id="grinderTitle">磨豆机档案</h2><button data-close>关闭</button></div>
+    <p>新萃取缺少机型时自动带入默认磨豆机。点击机型名称可填入当前表单。</p>
+    <form id="grinderForm">
+      <div class="bar">
+        <input type="search" id="grinderName" maxlength="120" aria-label="搜索或输入磨豆机名称" placeholder="搜索或输入新机型" autocomplete="off">
+        <button id="addGrinder" class="primary" disabled>保存并选用</button>
+      </div>
+      <button id="newDefaultGrinder" type="button" class="link" hidden>保存并设为默认</button>
     </form>
     <p id="grinderStatus" role="status"></p>
     <div id="grinderList"></div>

@@ -321,11 +321,18 @@ details[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
 #grinderForm { margin-top: 16px; }
 #grinderForm #grinderName { margin: 0; }
 #grinderForm button, #grinderPicker > .bar button, #grinderList button { flex-shrink: 0; min-height: 42px; }
+#newDefaultGrinder { width: 100%; margin-top: 8px; background: var(--light); }
+#grinderStatus, #quickInfo { overflow-wrap: anywhere; }
 #grinderList { max-height: 52dvh; overflow: auto; }
 #grinderList .bar { border-top: 1px solid var(--line); padding-block: 4px; }
+#grinderList .defaultGrinder { color: var(--green); padding-inline: 8px; }
 #grinderList .chooseGrinder { display: grid; gap: 2px; flex: 1; justify-content: start; text-align: left;
   white-space: normal; overflow-wrap: anywhere; border: 0; padding: 8px; }
 #grinderList .chooseGrinder[aria-current=true] { background: var(--light); color: var(--green); }
+@media (max-width: 400px) {
+  #grinderList .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  #grinderList .chooseGrinder { grid-row: span 2; align-content: center; }
+}
 #beanStats h2 { margin: 20px 0 12px; }
 .ageRow { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 5px 0; }
 @media (max-width: 1200px) {

@@ -2,10 +2,22 @@ from __future__ import annotations
 
 import sqlite3
 
+from .profiles import is_maintenance
+from .time_utils import utc_now_iso
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS grinder_profiles (
     source_instance TEXT NOT NULL, name TEXT NOT NULL,
     PRIMARY KEY (source_instance, name)
+);
+CREATE TABLE IF NOT EXISTS grinder_defaults (
+    source_instance TEXT NOT NULL, since TEXT NOT NULL, name TEXT,
+    PRIMARY KEY (source_instance, since)
+);
+CREATE TABLE IF NOT EXISTS grinder_links (
+    source_instance TEXT NOT NULL, source_shot_id TEXT NOT NULL, name TEXT NOT NULL,
+    PRIMARY KEY (source_instance, source_shot_id),
+    FOREIGN KEY (source_instance, source_shot_id) REFERENCES source_shots(source_instance, source_shot_id)
 );
 """
 
@@ -14,7 +26,22 @@ def _valid_name(name: object) -> bool:
     return isinstance(name, str) and 0 < len(name) <= 120 and name.isprintable() and name == name.strip()
 
 
+def _default_at(db: sqlite3.Connection, source: str, stamp: str) -> str | None:
+    row = db.execute("""SELECT name FROM grinder_defaults WHERE source_instance=? AND since<=?
+                        ORDER BY since DESC LIMIT 1""", (source, stamp)).fetchone()
+    return row[0] if row else None
+
+
+def link_new(db: sqlite3.Connection, source: str, key: str, stamp: str | None, title: str | None) -> None:
+    if not stamp or not title or not title.strip() or is_maintenance(title):
+        return
+    name = _default_at(db, source, stamp)
+    if name:
+        db.execute("INSERT INTO grinder_links VALUES (?, ?, ?)", (source, key, name))
+
+
 def catalog(db: sqlite3.Connection, source: str) -> dict:
+    default = _default_at(db, source, utc_now_iso())
     rows = db.execute("""
         WITH names(name, uses, favorite) AS (
             SELECT name, 0, 1 FROM grinder_profiles WHERE source_instance = :source
@@ -25,21 +52,32 @@ def catalog(db: sqlite3.Connection, source: str) -> dict:
             FROM lab_shots WHERE source_instance = :source AND soft_deleted_at IS NULL
         )
         SELECT name, sum(uses) AS shots, max(favorite) AS saved FROM names
-        WHERE name IS NOT NULL GROUP BY name ORDER BY saved DESC, shots DESC, name COLLATE NOCASE, name
-    """, {"source": source})
+        WHERE name IS NOT NULL GROUP BY name
+        ORDER BY name IS :chosen DESC, saved DESC, shots DESC, name COLLATE NOCASE, name
+    """, {"source": source, "chosen": default})
     items = [{"name": name, "count": count, "favorite": bool(saved)}
              for name, count, saved in rows if _valid_name(name)]
-    return {"source_instance": source, "items": items}
+    return {"source_instance": source, "default": default, "items": items}
 
 
 def save(db: sqlite3.Connection, source: str, payload: dict) -> dict:
-    if (not isinstance(payload, dict) or payload.keys() != {"source_instance", "name", "favorite"}
-            or payload["source_instance"] != source or not _valid_name(payload["name"])
-            or type(payload["favorite"]) is not bool):
+    required = {"source_instance", "name"}
+    if (not isinstance(payload, dict) or payload.keys() not in (required | {"favorite"}, required | {"default"})
+            or payload["source_instance"] != source or not _valid_name(payload["name"])):
         raise ValueError("invalid grinder profile")
-    key = (source, payload["name"])
-    if payload["favorite"]:
+    enabled = payload.get("default", payload.get("favorite"))
+    if type(enabled) is not bool:
+        raise ValueError("invalid grinder profile")
+    name = payload["name"]
+    key = (source, name)
+    if enabled:
         db.execute("INSERT INTO grinder_profiles (source_instance, name) VALUES (?, ?) ON CONFLICT DO NOTHING", key)
-    else:
+    elif "favorite" in payload:
         db.execute("DELETE FROM grinder_profiles WHERE source_instance=? AND name=?", key)
+    now = utc_now_iso()
+    current = _default_at(db, source, now)
+    if (payload.get("default") and current != name) or (not enabled and current == name):
+        db.execute("""INSERT INTO grinder_defaults VALUES (?, ?, ?)
+                      ON CONFLICT(source_instance, since) DO UPDATE SET name=excluded.name""",
+                   (source, now, name if enabled else None))
     return catalog(db, source)

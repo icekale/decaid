@@ -2,8 +2,10 @@ from contextlib import closing
 
 from quality_lab import batches, beans, diagnostics, experiments, grinders, llm, notify, reviews, sessions, store
 from quality_lab.client import DecaidClient
+from quality_lab.incremental import IncrementalSync
 from quality_lab.sync import perform_sync
 from test_api_cli import SOURCE, _json, api
+from test_insights import review_url
 from test_lab import espresso
 from test_prediction import label
 from test_reviews import _post
@@ -14,6 +16,7 @@ def test_v8_upgrade_preserves_and_reuses_grinders(db_path, fake_decaid):
         db.executescript(store.SCHEMA_SQL + reviews.SCHEMA_SQL + diagnostics.SCHEMA_SQL + beans.SCHEMA_SQL
                          + batches.SCHEMA_SQL + experiments.SCHEMA_SQL + notify.SCHEMA_SQL + sessions.SCHEMA_SQL
                          + llm.SCHEMA_SQL)
+        db.execute('DROP TABLE grinder_profiles')
         db.execute('PRAGMA user_version=8')
         fake_decaid.shots = {'1': espresso(1, batch=None)}
         perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
@@ -24,7 +27,7 @@ def test_v8_upgrade_preserves_and_reuses_grinders(db_path, fake_decaid):
     with closing(store.connect(db_path)) as db:
         store.init_db(db)
         store.init_db(db)
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 9 == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 10 == store.SCHEMA_VERSION
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
         assert not db.execute('SELECT * FROM grinder_profiles').fetchall()
         assert reviews.events(db, SOURCE, '1') == before
@@ -47,13 +50,13 @@ def test_grinder_picker_reuses_current_names_and_isolates_sources(api, db, fake_
                                        batch=dict(batch='A', name='瑰夏', grinder='K6')))
     k6 = dict(name='K6', count=2, favorite=False)
     df64 = dict(name='DF64', count=1, favorite=False)
-    assert _json(url)[2] == dict(source_instance=SOURCE, items=[k6, df64])
+    assert _json(url)[2] == dict(source_instance=SOURCE, default=None, items=[k6, df64])
     change = dict(source_instance=SOURCE, name='DF64', favorite=True)
     for _ in range(2):
-        assert _post(url, change) == (200, dict(source_instance=SOURCE, items=[dict(df64, favorite=True), k6]))
+        assert _post(url, change) == (200, dict(source_instance=SOURCE, default=None, items=[dict(df64, favorite=True), k6]))
     assert _post(url, dict(change, name='手磨'))[0] == 200
     server._target = (server.config.base_url, 'other')
-    assert _json(url)[2] == dict(source_instance='other', items=[])
+    assert _json(url)[2] == dict(source_instance='other', default=None, items=[])
     assert _post(url, change)[0] == 400
     server._target = (server.config.base_url, SOURCE)
     assert _json(url)[2]['items'][1] == dict(name='手磨', count=0, favorite=True)
@@ -86,3 +89,111 @@ def test_grinder_favorites_guard_writes_and_validate_names(api):
         assert _post(url, payload)[0] == 400
     assert _json(url)[2]['items'] == []
     assert _post(url, dict(body, name='磨' * 120))[0] == 200
+
+
+def test_default_picker_pins_switches_and_only_clears_the_named_model(api):
+    base, server = api
+    url = base + '/api/v1/grinder-profiles'
+    choice = dict(source_instance=SOURCE, name='K6', default=True)
+    for invalid in (dict(choice, default=1), dict(choice, favorite=True), dict(choice, name=' K6'),
+                    dict(choice, source_instance='other')):
+        assert _post(url, invalid)[0] == 400
+    assert _post(url, choice, Origin='https://elsewhere.invalid')[0] == 403
+    for _ in range(2):
+        assert _post(url, choice) == (200, dict(source_instance=SOURCE, default='K6',
+                                               items=[dict(name='K6', count=0, favorite=True)]))
+    server._target = (server.config.base_url, 'other')
+    assert _json(url)[2]['default'] is None
+    server._target = (server.config.base_url, SOURCE)
+    assert _post(url, dict(choice, name='ZP6'))[1]['items'][0]['name'] == 'ZP6'
+    assert _post(url, dict(choice, default=False))[1]['default'] == 'ZP6'
+    cleared = _post(url, dict(choice, name='ZP6', default=False))[1]
+    assert cleared['default'] is None and len(cleared['items']) == 2
+    assert _post(url, choice)[1]['default'] == 'K6'
+    assert _post(url, dict(source_instance=SOURCE, name='K6', favorite=False))[1]['default'] is None
+
+
+def test_default_follows_shot_time_across_offline_switches_and_syncs(api, db, fake_decaid, monkeypatch):
+    base, _ = api
+    url = base + '/api/v1/grinder-profiles'
+    client = DecaidClient(fake_decaid.url)
+    shots = fake_decaid.shots = {'0': espresso(0, stamp='2026-01-01T09:00Z')}
+    perform_sync(db, client, SOURCE)
+    for minute, name, enabled in [('00', 'K6', True), ('10', 'ZP6', True), ('20', 'ZP6', False)]:
+        monkeypatch.setattr(grinders, 'utc_now_iso', lambda: f'2026-01-01T09:{minute}:00.000000Z')
+        assert _post(url, dict(source_instance=SOURCE, name=name, default=enabled))[0] == 200
+    times = ['08:59Z', '17:00+08:00', '09:10Z', '09:20Z', '09:15', '09:05Z']
+    for i, time in enumerate(times, 1):
+        shots[str(i)] = espresso(i, stamp='2026-01-01T' + time, batch=None)
+    shots['6']['workflow']['profile']['title'] = 'Cleaning/Forward flush'
+    assert IncrementalSync(client, SOURCE).poll(db)['created'] == 6
+    assert [beans.detail(db, SOURCE, str(i))['grinder'] for i in range(7)] == [
+        None, None, 'K6', 'ZP6', None, None, None]
+    view = _json(review_url(base, '2'))[2]
+    assert view['bean']['grinder_default'] and view['bean']['grind_setting'] is None
+    assert view['advice']['current']['grinder'] == 'K6'
+    assert view['shot']['workflow'] == shots['2']['workflow']
+    assert view['state'] == 'pending' and view['version'] == 0 and not view['history']
+    assert _json(base + '/api/v1/history?q=K6')[2]['items'][0]['grinder'] == 'K6'
+    label(db, 2, 8, grinder='手磨')
+    assert beans.detail(db, SOURCE, '2')['grinder'] == '手磨'
+    assert not beans.detail(db, SOURCE, '2')['grinder_default']
+    label(db, 2, 9)
+    assert beans.detail(db, SOURCE, '2')['grinder'] == 'K6'
+    removed = shots.pop('3')
+    perform_sync(db, client, SOURCE)
+    shots['3'] = dict(removed, timestamp='2026-01-01T09:25Z')
+    assert perform_sync(db, client, SOURCE)['restored'] == 1
+    assert beans.detail(db, SOURCE, '3')['grinder'] == 'ZP6'
+    perform_sync(db, client, 'other')
+    assert beans.detail(db, 'other', '2')['grinder'] is None
+
+
+def test_default_respects_source_and_linked_bean_and_keeps_dial_separate(db, fake_decaid):
+    grinders.save(db, SOURCE, dict(source_instance=SOURCE, name='K6', default=True))
+    beans.save(db, SOURCE, dict(source_instance=SOURCE, expected_version=0, active='A',
+                               batch=dict(batch='A', name='日晒', grinder='ZP6', grind_setting='4')))
+    shots = fake_decaid.shots = {str(i): espresso(i, batch=None, stamp='2099-01-01T11:00Z') for i in range(4)}
+    shots['1']['workflow']['context'].update(grinderModel='DF64', grinderId='id1')
+    shots['2']['workflow']['context'].update(grinderId='id2')
+    shots['3']['workflow']['context'].update(beanBatchId='other', grinderSetting='2.5')
+    client = DecaidClient(fake_decaid.url)
+    assert perform_sync(db, client, SOURCE)['created'] == 4
+    results = [beans.detail(db, SOURCE, str(i)) for i in range(4)]
+    assert [(item['grinder'], item['grind_setting'], item['grinder_default']) for item in results] == [
+        ('ZP6', '4', False), ('DF64', None, False), ('id2', None, False), ('K6', '2.5', True)]
+    shots['3']['workflow']['context']['grinderModel'] = 'C40'
+    perform_sync(db, client, SOURCE)
+    assert beans.detail(db, SOURCE, '3')['grinder'] == 'C40'
+    assert not beans.detail(db, SOURCE, '3')['grinder_default']
+    label(db, 1, 7, grinder='手磨')
+    assert beans.detail(db, SOURCE, '1')['grinder'] == '手磨'
+
+
+def test_v9_upgrade_keeps_favorites_and_existing_shots_without_a_default(db_path, fake_decaid):
+    client = DecaidClient(fake_decaid.url)
+    fake_decaid.shots = {'1': espresso(1, stamp='2099-01-01T12:00Z')}
+    with closing(store.connect(db_path)) as db:
+        store.init_db(db)
+        db.execute('INSERT INTO grinder_profiles VALUES (?, ?)', (SOURCE, 'K6'))
+        perform_sync(db, client, SOURCE)
+        label(db, 1, 8)
+        original = reviews.events(db, SOURCE, '1')
+        db.executescript('''DROP VIEW lab_shots;
+                            DROP TABLE grinder_links;
+                            DROP TABLE grinder_defaults;
+                            CREATE VIEW lab_shots AS SELECT *, grinder AS mill FROM current_reviews;
+                            PRAGMA user_version=9;''')
+    with closing(store.connect(db_path)) as db:
+        store.init_db(db)
+        assert grinders.catalog(db, SOURCE) == dict(source_instance=SOURCE, default=None,
+                                                   items=[dict(name='K6', count=0, favorite=True)])
+        grinders.save(db, SOURCE, dict(source_instance=SOURCE, name='K6', default=True))
+        store.init_db(db)
+        fake_decaid.shots['2'] = espresso(2, stamp='2099-01-01T12:10Z')
+        assert perform_sync(db, client, SOURCE)['created'] == 1
+        assert beans.detail(db, SOURCE, '1')['grinder'] is None
+        assert reviews.events(db, SOURCE, '1') == original
+        assert beans.detail(db, SOURCE, '2')['grinder'] == 'K6'
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 10
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()

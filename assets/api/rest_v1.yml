@@ -3903,7 +3903,7 @@ paths:
       summary: List all grinders
       description: |
         Returns Decaid grinder records, optionally including archived ones.
-        Quality Lab serves its own per-source favorites at `/api/v1/grinder-profiles` on the Quality Lab server.
+        Quality Lab serves per-source favorites and defaults at `/api/v1/grinder-profiles` on the Quality Lab server.
       tags: [Grinders]
       parameters:
         - name: includeArchived

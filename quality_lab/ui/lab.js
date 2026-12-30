@@ -215,6 +215,7 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
       if (value.trim()) draft[key] = key === 'dose_g' ? Number(value) : value.trim();
       else delete draft[key];
     }
+    if (quickShot.bean.grinder_default && draft.grinder === quickShot.bean.grinder) delete draft.grinder;
     return draft;
   }
 
@@ -224,6 +225,7 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     copiedSetup = copy;
     seen.add(view.current_revision_id);
     $('#quickInfo').textContent = information({ ...view, ...view.metrics, lot: view.bean.name || view.bean.batch });
+    if (view.bean.grinder_default) $('#quickInfo').textContent += ' · 默认磨豆机 ' + view.bean.grinder;
     const { previous, position, count } = view.session;
     const events = Object.values(view.checkup).flatMap(item => item.events || []);
     $('#quickCheck').textContent = [position && '会话第 ' + position + ' / ' + count + ' 杯',
@@ -245,6 +247,7 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
       input.value = review[input.name] ?? '';
       input.placeholder = view.bean[input.name === 'coffee_batch' ? 'batch' : input.name] || '未记录';
     }
+    if (view.bean.grinder_default && !review.grinder) quickForm.elements.grinder.value = view.bean.grinder;
     $('#quickMore').open = !!copy || review.rating != null;
     setupButton($('#quickSetup'), quickForm, view, applied => {
       copiedSetup = applied;

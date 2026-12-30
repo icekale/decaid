@@ -109,3 +109,45 @@ test('failed add keeps the draft and typed name until a successful retry', async
   assert.equal(input.value, '新机');
   assert.equal($('#grinderPicker').open, false);
 });
+
+test('set a first default by name, then clear it without changing the current cup', async () => {
+  const writes = [];
+  const { $, open, input } = picker(async (url, options) => {
+    if (!options) return { source_instance: 'lab', default: null, items: [] };
+    const change = JSON.parse(options.body);
+    writes.push(change);
+    return { ...catalog, default: change.default ? change.name : null };
+  });
+  input.value = '当前草稿';
+  await open(input);
+  const find = $('#grinderName');
+  find.value = ' K6 ';
+  find.oninput();
+  const add = $('#newDefaultGrinder');
+  assert.equal(add.hidden, false);
+  await add.onclick();
+  assert.equal(add.hidden, true);
+  const row = $('#grinderList').children[0];
+  assert.match(row.children[0].children[0].textContent, /默认/);
+  assert.equal(row.children[2].textContent, '取消默认');
+  await row.children[2].onclick();
+  assert.equal($('#grinderList').children[0].children[2].textContent, '设为默认');
+  assert.deepEqual(writes, [true, false].map(value => ({ source_instance: 'lab', name: 'K6', default: value })));
+  assert.equal(input.value, '当前草稿');
+  assert.equal($('#grinderPicker').open, true);
+});
+
+test('switch default from a saved profile, preserving the previous selection on failure', async () => {
+  const { $, open, input } = picker(async (url, options) => {
+    if (!options) return { ...catalog, default: 'K6' };
+    assert.deepEqual(JSON.parse(options.body), { source_instance: 'lab', name: '手磨 ZP6', default: true });
+    throw new TypeError('offline');
+  });
+  await open(input);
+  const list = $('#grinderList');
+  await list.children[1].children[2].onclick();
+  assert.match($('#grinderStatus').textContent, /连接中断/);
+  assert.equal(list.inert, false);
+  assert.equal(list.children[0].children[2].textContent, '取消默认');
+  assert.equal(input.value, '');
+});
