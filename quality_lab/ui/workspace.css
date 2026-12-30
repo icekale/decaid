@@ -238,3 +238,51 @@
 .learningGate { grid-column: 1 / -1; }
 .gapRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 #learningBody button { min-height: 36px; }
+
+/* Quality Lab workspace visual system */
+#hub { max-width: 1360px; padding: 32px clamp(18px, 3vw, 36px) 72px; }
+.hubTitle { margin-bottom: 24px; }
+.hubTitle h1 { color: #123b2e; }
+#calendar { color: var(--muted); }
+#periods { background: #e2eee8; border: 1px solid #d4e5dd; }
+#periods button[aria-pressed=true] { color: var(--green-deep); box-shadow: 0 2px 8px rgba(19, 58, 44, .11); }
+#hubStatus { border: 1px solid #f0dfb9; background: #fff8e9; color: #795626; }
+#totals { gap: 14px; margin-bottom: 20px; }
+#totals button { padding: 17px 18px; border-radius: 15px; box-shadow: var(--shadow-sm); }
+#totals button:hover:not(:disabled) { border-color: #8fc5af; box-shadow: var(--shadow-md); }
+#totals button:first-child { background: linear-gradient(145deg, #0b7759, #075640); border-color: #0b7759; box-shadow: 0 8px 20px rgba(8, 122, 91, .2); }
+#totals button:first-child:hover:not(:disabled) { background: linear-gradient(145deg, #09674d, #064b39); }
+.dashgrid { gap: 18px; }
+.dashgrid > .card { box-shadow: var(--shadow-sm); }
+.dashgrid > .card > .bar { margin-bottom: 2px; }
+#bag { background: linear-gradient(145deg, #f9fdfb, #eff8f3); border-color: #cbe4d7; }
+#hub .labList button:hover:not(:disabled), #recordList button:hover:not(:disabled) { background: #f4faf7; box-shadow: none; transform: none; }
+.distribution button:hover:not(:disabled) { background: #f7fbf9; box-shadow: none; transform: none; }
+#suggestions { border: 1px solid #cde7d9; background: #f1faf5; }
+#pickList > div, #batchHistory > div { border-top-color: #dce9e3; }
+#trials .card, #sessionList .card { box-shadow: var(--shadow-sm); }
+#modelPicker { background: #f4f9f6; border-color: #cfe3d9; }
+#aiReport { border-top-color: var(--green); }
+.reportAlerts button { border: 1px solid #f1e1c9; }
+
+@media (max-width: 1060px) {
+  header { height: auto; min-height: 72px; }
+  main { height: auto; }
+  main { min-height: calc(100dvh - 72px); }
+}
+@media (max-width: 790px) {
+  header { height: auto; min-height: 60px; }
+  main { min-height: 0; }
+  #sidebar { background: rgba(255, 255, 255, .94); }
+  #detail, #editor { background: rgba(255, 255, 255, .7); }
+  #shots button[aria-current=true] { box-shadow: inset 0 3px 0 var(--green), 0 3px 12px rgba(8, 122, 91, .08); }
+  #hub { padding-top: 24px; }
+}
+@media (max-width: 560px) {
+  #hub { padding-top: 18px; }
+  .card { border-radius: 14px; }
+  #metrics { margin-block: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .001ms !important; animation-duration: .001ms !important; }
+}
