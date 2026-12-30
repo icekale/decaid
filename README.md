@@ -21,6 +21,7 @@ complexity of machine communication and device connectivity.
 ## Table of Contents
 
 - [Features](#features)
+- [Quality Lab](#quality-lab)
 - [API Documentation](#api-documentation)
 - [Supported Platforms](#supported-platforms)
 - [WebUI / Skins](#webui--skins)
@@ -46,6 +47,15 @@ complexity of machine communication and device connectivity.
 - **Optional Decent account linking** through browser sign-in (no password
   entered in Decaid); the machine works fully offline and without an account
 - **Cross-platform** support (Android, macOS, Linux, Windows, iOS)
+
+## Quality Lab
+
+Quality Lab is a standalone Docker companion for reviewing Decaid shots. Compare pressure,
+flow, temperature and weight curves, record tasting notes and track grind adjustments across shots.
+
+Quality Lab 是独立部署的中文萃取工作台。它从 Decaid 只读同步萃取历史，支持曲线对比、品饮标注、
+豆批次和磨豆机管理。设好默认磨豆机后，可批量关联已有刻度的历史萃取，并在下次品饮时带出上次刻度。
+[使用说明与 Docker 部署](quality_lab/README.md)
 
 ## Decent Account
 

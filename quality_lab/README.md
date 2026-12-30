@@ -1,4 +1,9 @@
-# Decaid Quality Lab (0.23.0)
+# Decaid Quality Lab (0.24.0)
+
+Quality Lab 是可独立部署的中文萃取工作台。它从 Decaid 只读同步历史数据，用压力、流量、
+温度和重量曲线对比每一杯。你可以记录口感、管理咖啡豆和磨豆机、追踪调参结果，也可以按需启用云端 AI。
+[用 Docker Compose 启动](#run-with-docker-compose)后，打开「萃取历史 → 萃取详情 → 补录参数 → 选档案」，
+设好默认磨豆机，即可预览并批量关联已有研磨刻度的历史萃取。
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -389,6 +394,13 @@ offset and a named profile outside maintenance. The grinder comes from the local
 Decaid model or ID, automatically linked bean record, then the captured default, in that
 order. Each cup keeps its original selection across resyncs.
 
+To fill gaps in earlier shots, open **选档案 → 批量关联历史萃取**. Check the count and the
+default grinder before choosing **确认关联**. The option appears when the current source has
+pending or accepted shots with a recorded Decaid or manual dial and no effective grinder.
+The selection skips deleted shots, unnamed and maintenance profiles, and dials inferred from
+bean defaults. Shots with incomplete telemetry can receive a grinder. Analysis eligibility,
+reviews and raw readings are preserved. A later grinder entered in a review or Decaid takes priority.
+
 When the current review, Decaid and the linked bean record all lack a dial, quick tasting
 and local review prefill **上次刻度** for the selected grinder. Quality Lab looks up the most
 recent earlier reading from that grinder and Decaid source by extraction time, including
@@ -567,7 +579,7 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/api/v1/tastings` | Eligible shots awaiting satisfaction or a rating, newest first |
 | GET | `/api/v1/learning` | Per-profile rating gate progress for the next shot and the reference shot, tuning conditions and data gaps |
 | GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
-| GET, POST | `/api/v1/grinder-profiles` | List grinder names or update a favorite or default for the current source |
+| GET, POST | `/api/v1/grinder-profiles` | List grinders, update favorites or defaults, preview or confirm historical links for this source |
 | GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups, sessions and active bean |
 | GET | `/api/v1/ai/settings` | Current source, version, provider address, configuration status, model, options and daily usage |
 | POST | `/api/v1/ai/settings` | Save the source's provider, consent, model and limits and return the updated settings |
@@ -637,7 +649,7 @@ selections and notification baselines. Older sources receive a baseline at upgra
 Review responses now include `diagnostics`, `bean` and `golden_match`.
 
 Back up SQLite, the matching `.ai-keys` directory and the Compose configuration before upgrading.
-Versions 0.22.0 and 0.23.0 share schema v10. The 0.21.0 image can open databases up to schema
+Versions 0.22.0 through 0.24.0 share schema v10. The 0.21.0 image can open databases up to schema
 v9. To roll back to 0.21.0, stop Quality Lab,
 move the v10 database, its WAL and SHM files and the matching `.ai-keys` directory aside, then
 restore the complete pre-upgrade backup and start the 0.21.0 image. The restored database
@@ -648,10 +660,16 @@ default first, favorite status, shot count and name. Each item has `name`, `coun
 `{"source_instance":"decaid-local","name":"K6","favorite":true}` to pin a grinder or use
 `false` to unpin it. Unpinning the active default also clears it. POST
 `{"source_instance":"decaid-local","name":"K6","default":true}` to set the default or use
-`false` to clear it if the name still matches. Send one of `favorite` or `default` per request.
-Repeating the same update is safe. A name is a trimmed, case-sensitive string of 1–120 printable
+`false` to clear it if the name still matches. Favorite and default updates are idempotent.
+A name is a trimmed, case-sensitive string of 1–120 printable
 characters. The review's `bean.grinder_default` indicates when `bean.grinder` comes from the
 captured default. Favorites and defaults live in Quality Lab's SQLite database.
+
+When a default and matching shots exist, the response includes `history` with `count` and an opaque
+`token`. After confirmation, POST `{"source_instance":"decaid-local","name":"K6","link_history":"<token>"}`
+using the displayed default and token. Send exactly one of `favorite`, `default` or `link_history`.
+Success returns `linked_count` and the updated catalog. A changed default, changed selection or
+replayed confirmation returns HTTP 409. Reload the catalog and confirm the new selection.
 
 The review's `bean.previous_grind_settings` maps grinder names to recorded dial strings for
 prefilling a draft. It is empty for an ineligible cup, a missing UTC timestamp or an existing

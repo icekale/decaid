@@ -59,7 +59,7 @@ export function applySetup(form, values) {
   }
 }
 
-export function createGrinderPicker({ $, element, request, source }) {
+export function createGrinderPicker({ $, element, request, source, onLinked }) {
   const dialog = $('#grinderPicker');
   const cancel = $('#grinderPicker [data-close]');
   const form = $('#grinderForm');
@@ -68,6 +68,7 @@ export function createGrinderPicker({ $, element, request, source }) {
   const newDefault = $('#newDefaultGrinder');
   const list = $('#grinderList');
   const status = $('#grinderStatus');
+  const history = $('#grinderHistory');
   let target, origin, items, defaultName;
   let generation = 0;
 
@@ -114,9 +115,9 @@ export function createGrinderPicker({ $, element, request, source }) {
     }
   }
 
-  async function update(change, select = false) {
+  async function update(change, select = false, message = '') {
     const token = ++generation;
-    form.inert = list.inert = true;
+    form.inert = list.inert = history.inert = true;
     cancel.disabled = !!change;
     status.textContent = change ? '正在保存…' : '正在读取档案…';
     try {
@@ -125,24 +126,42 @@ export function createGrinderPicker({ $, element, request, source }) {
       if (!dialog.open || token !== generation) return;
       if (data.source_instance !== origin || source() !== origin) {
         items = null;
+        history.hidden = true;
         list.replaceChildren();
         throw new Error('来源已变更，请重新加载页面。');
       }
       if (select) return choose(change.name);
       items = data.items;
       defaultName = data.default;
+      history.open = false;
+      history.hidden = !data.history;
+      if (data.history) {
+        $('#grinderHistoryCount').textContent = '批量关联历史萃取 · ' + data.history.count + ' 杯';
+        $('#grinderHistoryTarget').textContent = '将 ' + data.history.count + ' 杯有刻度、缺少磨豆机的萃取关联到「'
+          + defaultName + '」。仅在 Quality Lab 中生效，保留原刻度和标注。';
+        $('#linkGrinderHistory').onclick = () => update({ name: data.default, link_history: data.history.token });
+      }
       const current = target.value.trim();
       if (current && !items.some(item => item.name === current)) {
         items = [{ name: current, draft: true }, ...items];
       }
       draw();
+      if (message) status.textContent = message;
+      if (data.linked_count) {
+        status.textContent = '已将 ' + data.linked_count + ' 杯萃取关联到「' + defaultName + '」。';
+        onLinked();
+      }
     } catch (error) {
       if (token !== generation) return;
+      if (change?.link_history && error.code === 'review_conflict') {
+        history.hidden = true;
+        return update(null, false, '默认磨豆机或历史记录已变化，请重新确认。');
+      }
       status.textContent = error.code === 'invalid_review' ? '请检查磨豆机名称和当前来源。'
         : error instanceof TypeError ? '连接中断，请重试。' : error.message;
     } finally {
       if (token === generation) {
-        form.inert = list.inert = !items;
+        form.inert = list.inert = history.inert = !items;
         cancel.disabled = false;
       }
     }
@@ -164,6 +183,7 @@ export function createGrinderPicker({ $, element, request, source }) {
     origin = source();
     items = null;
     search.value = '';
+    history.hidden = true;
     newDefault.hidden = true;
     submit.disabled = true;
     submit.textContent = '保存并选用';

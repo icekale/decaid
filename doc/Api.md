@@ -1424,7 +1424,8 @@ from normal scan results; it is never a persisted `grinderId`.
 ### Grinder Records
 
 Decaid stores grinder records on the host. Quality Lab serves its per-source grinder favorites and defaults
-on its own HTTP server through `GET` and `POST /api/v1/grinder-profiles`. Quality Lab review details
+on its own HTTP server through `GET` and `POST /api/v1/grinder-profiles`. These methods also preview
+and confirm linking historical shots with a recorded dial to the default grinder. Quality Lab review details
 include `bean.previous_grind_settings` for prefilling the last recorded dial per grinder. See the
 [Quality Lab API](../quality_lab/README.md#local-reviews).
 

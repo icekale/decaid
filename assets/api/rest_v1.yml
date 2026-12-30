@@ -3904,6 +3904,7 @@ paths:
       description: |
         Returns Decaid grinder records, optionally including archived ones.
         Quality Lab serves per-source favorites and defaults at `/api/v1/grinder-profiles` on the Quality Lab server.
+        That service also previews and confirms historical grinder links via `history` and `link_history`.
         Its review responses include `bean.previous_grind_settings` for prefilling the dial per grinder.
       tags: [Grinders]
       parameters:

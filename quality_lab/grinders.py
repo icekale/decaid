@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import sqlite3
 
+from .canonical import canonical_json, sha256_hex
 from .profiles import is_maintenance
+from .reviews import ReviewConflict
 from .time_utils import utc_now_iso
 
 SCHEMA_SQL = """
@@ -60,6 +62,20 @@ def previous_settings(db: sqlite3.Connection, shot: sqlite3.Row) -> dict[str, st
             if _valid_name(name) and 0 < len(value) <= 120 and value.isprintable()}
 
 
+def _history(db: sqlite3.Connection, source: str, name: str) -> tuple[list[str], str]:
+    rows = db.execute("""
+        SELECT source_shot_id, current_revision_id, version, profile_title
+        FROM lab_shots
+        WHERE source_instance = ? AND soft_deleted_at IS NULL AND state IN ('pending', 'accepted')
+          AND mill IS NULL AND (setting IS NOT NULL OR json_extract(review_json, '$.grind_setting') IS NOT NULL)
+        ORDER BY source_shot_id
+    """, (source,))
+    shots = [(key, revision, version) for key, revision, version, title in rows
+             if title and title.strip() and not is_maintenance(title)]
+    token = sha256_hex(canonical_json([source, name, shots]))
+    return [shot[0] for shot in shots], token
+
+
 def catalog(db: sqlite3.Connection, source: str) -> dict:
     default = _default_at(db, source, utc_now_iso())
     rows = db.execute("""
@@ -77,18 +93,34 @@ def catalog(db: sqlite3.Connection, source: str) -> dict:
     """, {"source": source, "chosen": default})
     items = [{"name": name, "count": count, "favorite": bool(saved)}
              for name, count, saved in rows if _valid_name(name)]
-    return {"source_instance": source, "default": default, "items": items}
+    result = {"source_instance": source, "default": default, "items": items}
+    if default:
+        keys, token = _history(db, source, default)
+        if keys:
+            result["history"] = {"count": len(keys), "token": token}
+    return result
 
 
 def save(db: sqlite3.Connection, source: str, payload: dict) -> dict:
     required = {"source_instance", "name"}
-    if (not isinstance(payload, dict) or payload.keys() not in (required | {"favorite"}, required | {"default"})
+    actions = (required | {"favorite"}, required | {"default"}, required | {"link_history"})
+    if (not isinstance(payload, dict) or payload.keys() not in actions
             or payload["source_instance"] != source or not _valid_name(payload["name"])):
         raise ValueError("invalid grinder profile")
+    name = payload["name"]
+    if "link_history" in payload:
+        if not isinstance(payload["link_history"], str):
+            raise ValueError("invalid history token")
+        if _default_at(db, source, utc_now_iso()) != name:
+            raise ReviewConflict
+        keys, token = _history(db, source, name)
+        if not keys or token != payload["link_history"]:
+            raise ReviewConflict
+        db.executemany("INSERT INTO grinder_links VALUES (?, ?, ?)", ((source, key, name) for key in keys))
+        return {**catalog(db, source), "linked_count": len(keys)}
     enabled = payload.get("default", payload.get("favorite"))
     if type(enabled) is not bool:
         raise ValueError("invalid grinder profile")
-    name = payload["name"]
     key = (source, name)
     if enabled:
         db.execute("INSERT INTO grinder_profiles (source_instance, name) VALUES (?, ?) ON CONFLICT DO NOTHING", key)

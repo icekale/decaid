@@ -91,7 +91,7 @@ test('a saved edit or copied setup wins over suggestions, including the same dia
   assert.equal(form.elements.grind_setting.value, '0');
 });
 
-function picker(request) {
+function picker(request, onLinked) {
   const fields = new Map();
   function element(tag, textContent) {
     return {
@@ -107,7 +107,7 @@ function picker(request) {
     if (!fields.has(selector)) fields.set(selector, element());
     return fields.get(selector);
   }
-  const open = createGrinderPicker({ $, element, request, source: () => 'lab' });
+  const open = createGrinderPicker({ $, element, request, source: () => 'lab', onLinked });
   const input = new EventTarget();
   input.value = '';
   return { $, input, open };
@@ -239,4 +239,47 @@ test('switch default from a saved profile, preserving the previous selection on 
   assert.equal(list.inert, false);
   assert.equal(list.children[0].children[2].textContent, '取消默认');
   assert.equal(input.value, '');
+});
+
+test('linking history requires confirmation and keeps the open draft intact', async () => {
+  let refreshed = 0;
+  const posts = [];
+  const { $, open, input } = picker(async (url, options) => {
+    if (!options) return { ...catalog, default: 'K6', history: { count: 205, token: 'preview' } };
+    posts.push(JSON.parse(options.body));
+    return { ...catalog, default: 'K6', linked_count: 205 };
+  }, () => refreshed++);
+  input.value = '手磨';
+  await open(input);
+  const history = $('#grinderHistory');
+  assert.equal(history.hidden, false);
+  assert.equal(history.open, false);
+  assert.match($('#grinderHistoryCount').textContent, /205/);
+  assert.match($('#grinderHistoryTarget').textContent, /K6/);
+  assert.deepEqual(posts, []);
+  history.open = true;
+  const applying = $('#linkGrinderHistory').onclick();
+  assert.equal(history.inert, true);
+  await applying;
+  assert.deepEqual(posts, [{ source_instance: 'lab', name: 'K6', link_history: 'preview' }]);
+  assert.equal(history.hidden, true);
+  assert.match($('#grinderStatus').textContent, /205/);
+  assert.equal(input.value, '手磨');
+  assert.equal(refreshed, 1);
+});
+
+test('a stale history preview reloads the new default and requires a fresh confirmation', async () => {
+  let reads = 0;
+  const { $, open, input } = picker(async (url, options) => {
+    if (options) throw Object.assign(new Error(), { code: 'review_conflict' });
+    const name = ++reads === 1 ? 'K6' : '手磨 ZP6';
+    return { ...catalog, default: name, history: { count: reads, token: name } };
+  });
+  await open(input);
+  $('#grinderHistory').open = true;
+  await $('#linkGrinderHistory').onclick();
+  assert.equal($('#grinderHistory').open, false);
+  assert.match($('#grinderStatus').textContent, /重新确认/);
+  assert.match($('#grinderHistoryTarget').textContent, /手磨 ZP6/);
+  assert.equal($('#grinderPicker [data-close]').disabled, false);
 });

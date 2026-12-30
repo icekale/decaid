@@ -1095,7 +1095,14 @@ async function selectShot(id, source, nextMode = 'detail', section) {
 }
 
 const ready = () => !busy && !dirty && filterParams() === query;
-const openGrinders = createGrinderPicker({ $, element, request, source: () => page?.source_instance });
+function refreshAfterLink() {
+  const dialog = $('dialog[open]');
+  if (dialog) dialog.addEventListener('close', refreshAfterLink, { once: true });
+  else if (ready()) refreshLab();
+  else historyVersion = undefined;
+}
+const openGrinders = createGrinderPicker({ $, element, request, source: () => page?.source_instance,
+  onLinked: refreshAfterLink });
 for (const button of document.querySelectorAll('[aria-controls="grinderPicker"]')) {
   button.onclick = () => openGrinders(button.form.elements.grinder);
 }
