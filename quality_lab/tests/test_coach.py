@@ -79,6 +79,28 @@ def test_report_retries_when_provider_ignores_json_mode(cloud, db, fake_decaid, 
     assert len(sent) == 2
 
 
+def test_report_retries_when_provider_returns_wrong_report_shape(cloud, db, fake_decaid, monkeypatch):
+    url, calls, _ = cloud
+    sync(db, fake_decaid, ['00:00Z', '00:08Z'])
+    _post(url + 'settings', SETTINGS)
+    responses = iter([
+        result(dict(summary='自定义格式', key_metrics=[])),
+        result(REPORT),
+    ])
+    sent = []
+
+    def send(*args):
+        sent.append(True)
+        return next(responses)
+
+    monkeypatch.setattr(llm, 'send', send)
+
+    status, reply = _post(url + 'report', identity(db))
+
+    assert status == 200 and reply['report']['observation']['text'].startswith('总时长')
+    assert len(sent) == 2
+
+
 def tool(name, args='{}'):
     call = dict(id='call_a', type='function', function=dict(name=name, arguments=args))
     return dict(choices=[dict(message=dict(role='assistant', tool_calls=[call]))])

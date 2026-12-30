@@ -107,19 +107,30 @@ def _messages(facts, task, **context):
             dict(role='user', content=canonical_json(dict(facts=evidence.public(facts), **context)))]
 
 
-def _json_completion(db, config, state, messages, deadline, tools=None, retry_json=False):
+def _json_completion(db, config, state, messages, deadline, tools=None, retry_json=False, accept=None):
     response = llm.complete(db, config, state, messages, deadline, tools)
     if response.get('tool_calls'):
         return response, None
     try:
-        return response, _parse(response)
+        data = _parse(response)
     except llm.Error as error:
         if error.code != 'ai_response' or not retry_json:
             raise
-        retry = list(messages)
-        retry.append(dict(role='user', content='再次输出。只允许返回一个有效 JSON 对象，不要 Markdown、标题、解释或代码围栏。'))
-        response = llm.complete(db, config, state, retry, deadline)
-        return response, _parse(response)
+    else:
+        if accept is None or accept(data):
+            return response, data
+        if not retry_json:
+            raise llm.malformed()
+    retry = list(messages)
+    retry.append(dict(role='user', content=(
+        '再次输出。只允许返回一个有效 JSON 对象。顶层键必须且只能是 observation、hypothesis、'
+        'suggestion、tasting，每个值必须是 {\"text\":\"...\",\"refs\":[\"...\"]}。'
+        '不要 Markdown、标题、解释、代码围栏或其他键。')))
+    response = llm.complete(db, config, state, retry, deadline)
+    data = _parse(response)
+    if accept is not None and not accept(data):
+        raise llm.malformed()
+    return response, data
 
 
 def report(db, config, source, body, *, cached_only=False, automatic=False):
@@ -146,10 +157,18 @@ def report(db, config, source, body, *, cached_only=False, automatic=False):
                    (revision, digest, started))
     lease = (revision, digest, started)
     try:
+        def valid_report(value):
+            if not isinstance(value, dict) or set(value) != set(SECTIONS):
+                return False
+            try:
+                for section in SECTIONS:
+                    _ground(value[section], facts)
+            except llm.Error:
+                return False
+            return True
+
         response, data = _json_completion(db, config, state, _messages(facts, REPORT), time.monotonic() + 25,
-                                          retry_json=True)
-        if set(data) != set(SECTIONS):
-            raise llm.malformed()
+                                          retry_json=True, accept=valid_report)
         grounded = {name: _ground(data[name], facts) for name in SECTIONS}
         with db:
             db.execute('BEGIN IMMEDIATE')

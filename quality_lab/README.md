@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.24.1)
+# Decaid Quality Lab (0.24.2)
 
 Quality Lab 是可独立部署的中文萃取工作台。它从 Decaid 只读同步历史数据，用压力、流量、
 温度和重量曲线对比每一杯。你可以记录口感、管理咖啡豆和磨豆机、追踪调参结果，也可以按需启用云端 AI。
@@ -652,7 +652,7 @@ selections and notification baselines. Older sources receive a baseline at upgra
 Review responses now include `diagnostics`, `bean` and `golden_match`.
 
 Back up SQLite, the matching `.ai-keys` directory and the Compose configuration before upgrading.
-Versions 0.22.0 through 0.24.1 share schema v10. The 0.21.0 image can open databases up to schema
+Versions 0.22.0 through 0.24.2 share schema v10. The 0.21.0 image can open databases up to schema
 v9. To roll back to 0.21.0, stop Quality Lab,
 move the v10 database, its WAL and SHM files and the matching `.ai-keys` directory aside, then
 restore the complete pre-upgrade backup and start the 0.21.0 image. The restored database
