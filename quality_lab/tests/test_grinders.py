@@ -268,3 +268,91 @@ def test_bean_dial_takes_priority_without_becoming_a_recorded_setting(db, fake_d
     linked = beans.detail(db, SOURCE, '1')
     assert linked['grind_setting'] == '4' and linked['previous_grind_settings'] == {}
     assert beans.detail(db, SOURCE, '2')['previous_grind_settings'] == {'K6': '2.5'}
+
+
+def test_link_history_uses_only_recorded_dials_and_preserves_reviews(api, db, fake_decaid):
+    base, _ = api
+    url = base + '/api/v1/grinder-profiles'
+    client = DecaidClient(fake_decaid.url)
+    shots = fake_decaid.shots = {str(i): espresso(i) for i in range(14)}
+    for shot in shots.values():
+        shot['workflow']['context']['grinderSetting'] = '3,50'
+    shots['1']['workflow']['context'].pop('grinderSetting')
+    shots['2']['workflow']['context'].update(grinderSetting='0.00')
+    shots['3']['workflow']['context'].update(grinderId='DF64')
+    shots['4']['workflow']['profile']['title'] = '清洁/循环5次'
+    shots['5']['workflow']['profile']['title'] = '  '
+    shots['10'] = espresso(10, seconds=2)
+    shots['10']['workflow']['context']['grinderSetting'] = 'B'
+    shots['13']['workflow']['context'].pop('grinderSetting')
+    perform_sync(db, client, SOURCE)
+    perform_sync(db, client, 'other')
+    label(db, 1, 8, grind_setting='0')
+    label(db, 6, 8, grinder='C40')
+    label(db, 7, None, state='excluded')
+    label(db, 8, 6)
+    shots['8']['workflow']['context']['grinderSetting'] = '2'
+    del shots['9']
+    perform_sync(db, client, SOURCE)
+    db.execute('INSERT INTO grinder_links VALUES (?, ?, ?)', (SOURCE, '11', 'Original'))
+    assert 'history' not in _json(url)[2]
+    choice = dict(source_instance=SOURCE, name='K6', default=True)
+    preview = _post(url, choice)[1]['history']
+    assert preview['count'] == 4
+    assert _json(url)[2]['history'] == preview
+    assert beans.detail(db, SOURCE, '0')['grinder'] is None
+    before = reviews.events(db, SOURCE, '1')
+    request = dict(source_instance=SOURCE, name='K6', link_history=preview['token'])
+    status, result = _post(url, request)
+    assert status == 200 and result['linked_count'] == 4 and 'history' not in result
+    assert result['items'][0] == dict(name='K6', count=4, favorite=True)
+    assert _post(url, request)[0] == 409
+    assert reviews.events(db, SOURCE, '1') == before
+    assert not reviews.events(db, SOURCE, '0')
+    assert beans.detail(db, SOURCE, '1')['grind_setting'] == '0'
+    assert beans.detail(db, SOURCE, '13')['previous_grind_settings']['K6'] == '3,50'
+    assert _post(url, dict(choice, name='ZP6'))[0] == 200
+    perform_sync(db, client, SOURCE)
+    assert dict(db.execute('SELECT source_shot_id, name FROM grinder_links WHERE source_instance=?', (SOURCE,))) == {
+        '0': 'K6', '1': 'K6', '10': 'K6', '11': 'Original', '12': 'K6'}
+    assert beans.detail(db, 'other', '0')['grinder'] is None
+    shots['0']['workflow']['context']['grinderModel'] = 'Later'
+    perform_sync(db, client, SOURCE)
+    assert beans.detail(db, SOURCE, '0')['grinder'] == 'Later'
+    assert all(request['method'] == 'GET' for request in fake_decaid.requests)
+
+
+def test_link_history_rechecks_default_source_and_preview_before_writing(api, db, fake_decaid):
+    base, _ = api
+    url = base + '/api/v1/grinder-profiles'
+    shots = fake_decaid.shots = {str(i): espresso(i) for i in range(2)}
+    for shot in shots.values():
+        shot['workflow']['context']['grinderSetting'] = '18'
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    choice = dict(source_instance=SOURCE, name='K6', default=True)
+    preview = _post(url, choice)[1]['history']
+    change = dict(source_instance=SOURCE, name='K6', link_history=preview['token'])
+    for bad in (dict(change, source_instance='other'), dict(change, default=True), dict(change, link_history=True)):
+        assert _post(url, bad)[0] == 400
+    assert _post(url, change, Origin='https://elsewhere.invalid')[0] == 403
+    assert _post(url, dict(choice, name='ZP6'))[0] == 200
+    assert _post(url, change)[0] == 409
+    assert _post(url, dict(change, name='ZP6'))[0] == 409
+    assert _post(url, dict(choice, name='ZP6', default=False))[0] == 200
+    assert _post(url, change)[0] == 409
+    assert _post(url, choice)[0] == 200
+    label(db, 1, 9, grind_setting='19')
+    assert _post(url, change)[0] == 409
+    assert not db.execute('SELECT * FROM grinder_links').fetchall()
+    assert _json(url)[2]['history']['count'] == 2
+
+
+def test_history_skips_inferred_bean_setting_without_a_grinder(db, fake_decaid):
+    beans.save(db, SOURCE, dict(source_instance=SOURCE, expected_version=0, active='A',
+                               batch=dict(batch='A', name='日晒', grind_setting='4')))
+    fake_decaid.shots = {'1': espresso(1, stamp='2099-01-01T10:00Z', batch=None)}
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    shot = beans.detail(db, SOURCE, '1')
+    assert shot['grinder'] is None and shot['grind_setting'] == '4'
+    result = grinders.save(db, SOURCE, dict(source_instance=SOURCE, name='K6', default=True))
+    assert 'history' not in result
