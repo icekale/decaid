@@ -184,7 +184,7 @@ def test_disabled_consent_settings_and_connection(cloud, db):
     assert _post(url + 'test', {})[0] == 409
     assert _post(url + 'settings', SETTINGS, Origin='https://elsewhere.invalid')[0] == 403
     for changes in [dict(api_key=KEY), dict(source_instance='elsewhere'), dict(daily_limit=True),
-                    dict(automatic='false'), dict(model=' x '), dict(model=KEY), dict(daily_limit=0)]:
+                    dict(automatic='false'), dict(model=' x '), dict(model=KEY), dict(daily_limit=-1)]:
         assert _post(url + 'settings', dict(SETTINGS, **changes))[0] == 400
     assert not calls
     assert _post(url + 'settings', SETTINGS)[0] == 200
@@ -603,6 +603,16 @@ def test_atomic_quota_and_failure_redaction(cloud, monkeypatch, caplog):
     assert KEY not in str(replies) + caplog.text
     monkeypatch.setattr(llm, 'utc_now_iso', lambda: utc_now_iso(utc_now() + timedelta(days=1)))
     assert _json(url + 'settings')[2]['calls'] == 0
+
+
+def test_zero_daily_limit_disables_quota(cloud, monkeypatch):
+    url, _, _ = cloud
+    _post(url + 'settings', dict(SETTINGS, daily_limit=0))
+    monkeypatch.setattr(llm, 'send', lambda *_: result({'ok': True}))
+    with ThreadPoolExecutor(3) as pool:
+        replies = list(pool.map(lambda _: _post(url + 'test', dict(source_instance=SOURCE, ai_version=1)), range(3)))
+    assert [status for status, _ in replies] == [200, 200, 200]
+    assert _json(url + 'settings')[2]['daily_limit'] == 0
 
 
 def test_tool_followup_and_limits(cloud, db, fake_decaid, monkeypatch):
