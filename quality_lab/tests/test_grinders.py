@@ -197,3 +197,74 @@ def test_v9_upgrade_keeps_favorites_and_existing_shots_without_a_default(db_path
         assert beans.detail(db, SOURCE, '2')['grinder'] == 'K6'
         assert db.execute('PRAGMA user_version').fetchone()[0] == 10
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
+
+
+def test_previous_settings_follow_extraction_time_and_late_reviews(api, db, fake_decaid):
+    base, _ = api
+    grinders.save(db, SOURCE, dict(source_instance=SOURCE, name='K6', default=True))
+    client = DecaidClient(fake_decaid.url)
+    shots = fake_decaid.shots = {'9': espresso(9, stamp='2099-01-01T09:00Z')}
+    shots['9']['workflow']['context'].update(grinderSetting='3,50')
+    perform_sync(db, client, SOURCE)
+    for key, time in [(1, '09:10Z'), (2, '17:05+08:00'), (3, '09:11Z'), (4, '09:10Z')]:
+        shots[str(key)] = espresso(key, stamp='2099-01-01T' + time)
+    shots['1']['workflow']['context'].update(grinderSetting='0.00')
+    shots['3']['workflow']['context'].update(grinderSetting='7')
+    shots['4']['workflow']['context'].update(grinderSetting='6')
+    assert IncrementalSync(client, SOURCE).poll(db)['created'] == 4
+    url = review_url(base, '1')
+    view = _json(url)[2]
+    assert view['bean']['previous_grind_settings'] == {'K6': '3,50'}
+    assert view['bean']['grinder_default'] and view['bean']['grind_setting'] is None
+    assert not view['advice']['current']['grind'] and not view['history']
+    assert view['shot']['workflow']['context']['grinderSetting'] == '0.00'
+    label(db, 2, 8, grind_setting='0')
+    label(db, 1, 8)
+    assert _json(url)[2]['bean']['previous_grind_settings'] == {'K6': '0'}
+    assert reviews.current(db, SOURCE, '1')['review'] == dict(state='accepted', rating=8)
+    assert beans.detail(db, SOURCE, '3')['previous_grind_settings'] == {}
+    label(db, 1, 8, grind_setting='B-2')
+    assert _json(url)[2]['bean']['previous_grind_settings'] == {}
+    shots['5'] = espresso(5, stamp='2099-01-01T09:10:30Z')
+    perform_sync(db, client, SOURCE)
+    assert beans.detail(db, SOURCE, '5')['previous_grind_settings'] == {}
+    label(db, 4, 8, grind_setting='B-2')
+    assert beans.detail(db, SOURCE, '5')['previous_grind_settings'] == {'K6': 'B-2'}
+
+
+def test_previous_settings_isolate_grinders_sources_and_skip_unusable_readings(db, fake_decaid):
+    shots = fake_decaid.shots = {str(i): espresso(i) for i in range(11)}
+    for key, shot in shots.items():
+        shot['workflow']['context'].update(grinderModel='K6', grinderSetting=key)
+    shots['1']['workflow']['context'].update(grinderModel='ZP6')
+    shots['7']['workflow']['profile']['title'] = 'Cleaning/Forward flush'
+    shots['8']['workflow']['context'].pop('grinderSetting')
+    shots['9'] = espresso(9, stamp='2026-01-19T12:00')
+    shots['10'] = espresso(10)
+    client = DecaidClient(fake_decaid.url)
+    perform_sync(db, client, SOURCE)
+    perform_sync(db, client, 'other')
+    label(db, 2, 8, grind_setting='A')
+    label(db, 2, 8, source='other', grind_setting='B')
+    label(db, 3, 8, grinder='C40')
+    label(db, 4, 8, issues=['sensor'])
+    label(db, 5, 8, grind_setting='stale')
+    shots['5']['workflow']['context']['grinderSetting'] = 'new'
+    del shots['6']
+    perform_sync(db, client, SOURCE)
+    assert beans.detail(db, SOURCE, '8')['previous_grind_settings'] == {'K6': 'A', 'ZP6': '1'}
+    assert beans.detail(db, SOURCE, '9')['previous_grind_settings'] == {}
+    label(db, 8, 7, grinder='C40', grind_setting='0')
+    assert beans.detail(db, SOURCE, '10')['previous_grind_settings'] == {'K6': 'A', 'ZP6': '1', 'C40': '0'}
+
+
+def test_bean_dial_takes_priority_without_becoming_a_recorded_setting(db, fake_decaid):
+    beans.save(db, SOURCE, dict(source_instance=SOURCE, expected_version=0, active='A',
+                               batch=dict(batch='A', name='日晒', grinder='K6', grind_setting='4')))
+    shots = fake_decaid.shots = {str(i): espresso(i, stamp=f'2099-01-01T10:0{i}Z', batch=None) for i in range(3)}
+    shots['0']['workflow']['context'].update(grinderModel='K6', grinderSetting='2.5')
+    shots['2']['workflow']['context'].update(grinderModel='K6', beanBatchId='other')
+    perform_sync(db, DecaidClient(fake_decaid.url), SOURCE)
+    linked = beans.detail(db, SOURCE, '1')
+    assert linked['grind_setting'] == '4' and linked['previous_grind_settings'] == {}
+    assert beans.detail(db, SOURCE, '2')['previous_grind_settings'] == {'K6': '2.5'}

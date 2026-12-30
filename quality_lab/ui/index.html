@@ -344,6 +344,7 @@
           <label class="goldCheck"><input type="checkbox" name="golden">收藏为黄金萃取</label>
           <details open><summary>感官评价 <small>1 – 5</small></summary><div id="sensory"></div></details>
           <details><summary>风味与萃取观察</summary><div id="tasting"></div></details>
+          <div class="bar previousDial" hidden><small></small><button type="button" class="link"></button></div>
           <button id="useSetup" type="button" hidden></button>
           <details id="setupFields"><summary>咖啡豆与研磨</summary>
             <label>豆名或批次<input name="coffee_batch" list="lots" maxlength="120" placeholder="同一批次请用相同名称"></label>
@@ -352,7 +353,7 @@
                 <button type="button" class="link" aria-haspopup="dialog" aria-controls="grinderPicker">选档案</button></div>
               <label>研磨刻度<input name="grind_setting" maxlength="120"></label>
             </div>
-            <small id="beanOrigin"></small>
+            <small id="beanOrigin"><span></span><span class="grinderDefault" hidden></span></small>
           </details>
           <details id="measuredFields"><summary>数据问题与实测值</summary><div id="qa"></div><div id="measurements"></div><small>纳入分析后，实测值在对比和基线中单独显示。未测请留空。</small></details>
           <label class="note">品饮备注<textarea name="note" rows="3" maxlength="4000" placeholder="记录风味、口感或下一杯的调整…"></textarea></label>
@@ -456,13 +457,14 @@
   <dialog id="quick" class="labDialog" aria-labelledby="quickTitle">
     <form id="quickForm">
       <div class="bar"><h2 id="quickTitle">这杯喝起来怎么样？</h2><button type="button" data-close>稍后评价</button></div>
-      <p id="quickInfo"></p>
+      <p id="quickInfo"><span></span><span class="grinderDefault" hidden></span></p>
       <p id="quickCheck"></p>
       <b>满意度</b><div id="quickSatisfaction" class="options feedback"></div>
       <b>口感</b><div id="quickPalate" class="options tags"></div>
       <div id="quickOldPreference" hidden><span></span> <button type="button" class="link">清除旧偏好</button></div>
       <div id="quickCompare"><small></small><div id="quickPreference" class="options feedback"></div></div>
       <b>下一杯</b><div id="quickNext" class="options feedback"></div>
+      <div class="bar previousDial" hidden><small></small><button type="button" class="link"></button></div>
       <button type="button" id="quickSetup" hidden></button>
       <details id="quickMore"><summary>更多选项 · 评分、复刻与研磨</summary>
         <div class="bar"><b>总体评分</b><output id="quickValue">未评分</output></div>
