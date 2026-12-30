@@ -35,6 +35,50 @@ def result(content):
     return dict(choices=[dict(message=message)], usage=dict(total_tokens=42))
 
 
+@pytest.mark.parametrize('content', [
+    json.dumps({'ok': True}),
+    '```' + 'json\n{"ok":true}\n' + '```',
+    [{'type': 'text', 'text': '{'}, {'type': 'text', 'text': '"ok":true}'}],
+    [{'type': 'output_text', 'text': '{"ok":true}'}],
+])
+def test_json_content_accepts_openai_compatible_text_shapes(content):
+    assert llm.json_content({'content': content}) == {'ok': True}
+
+
+@pytest.mark.parametrize('message', [
+    {'content': None},
+    {'content': '```' + 'json\nnot json\n' + '```'},
+    {'content': [{'type': 'refusal', 'text': '拒绝'}]},
+    {'content': [{'type': 'text', 'text': 42}]},
+    {'content': '{"ok": true}', 'refusal': '不回答'},
+])
+def test_json_content_rejects_refusals_and_malformed_shapes(message):
+    with pytest.raises(llm.Error, match='模型回复'):
+        llm.json_content(message)
+
+
+def test_report_retries_when_provider_ignores_json_mode(cloud, db, fake_decaid, monkeypatch):
+    url, calls, _ = cloud
+    sync(db, fake_decaid, ['00:00Z', '00:08Z'])
+    _post(url + 'settings', SETTINGS)
+    responses = iter([
+        dict(choices=[dict(message=dict(role='assistant', content='# Markdown'))]),
+        result(REPORT),
+    ])
+    sent = []
+
+    def send(*args):
+        sent.append(True)
+        return next(responses)
+
+    monkeypatch.setattr(llm, 'send', send)
+
+    status, reply = _post(url + 'report', identity(db))
+
+    assert status == 200 and reply['report']['observation']['text'].startswith('总时长')
+    assert len(sent) == 2
+
+
 def tool(name, args='{}'):
     call = dict(id='call_a', type='function', function=dict(name=name, arguments=args))
     return dict(choices=[dict(message=dict(role='assistant', tool_calls=[call]))])

@@ -76,10 +76,7 @@ def _snapshot(db, body, tools=()):
 
 
 def _parse(message):
-    try:
-        data = strict_json_loads(message.get('content'))
-    except ValueError:
-        raise llm.malformed() from None
+    data = llm.json_content(message)
     if not isinstance(data, dict) or message.get('tool_calls'):
         raise llm.malformed()
     return data
@@ -110,6 +107,21 @@ def _messages(facts, task, **context):
             dict(role='user', content=canonical_json(dict(facts=evidence.public(facts), **context)))]
 
 
+def _json_completion(db, config, state, messages, deadline, tools=None, retry_json=False):
+    response = llm.complete(db, config, state, messages, deadline, tools)
+    if response.get('tool_calls'):
+        return response, None
+    try:
+        return response, _parse(response)
+    except llm.Error as error:
+        if error.code != 'ai_response' or not retry_json:
+            raise
+        retry = list(messages)
+        retry.append(dict(role='user', content='再次输出。只允许返回一个有效 JSON 对象，不要 Markdown、标题、解释或代码围栏。'))
+        response = llm.complete(db, config, state, retry, deadline)
+        return response, _parse(response)
+
+
 def report(db, config, source, body, *, cached_only=False, automatic=False):
     _validate(source, body, False)
     revision = body['current_revision_id']
@@ -134,8 +146,8 @@ def report(db, config, source, body, *, cached_only=False, automatic=False):
                    (revision, digest, started))
     lease = (revision, digest, started)
     try:
-        response = llm.complete(db, config, state, _messages(facts, REPORT), time.monotonic() + 25)
-        data = _parse(response)
+        response, data = _json_completion(db, config, state, _messages(facts, REPORT), time.monotonic() + 25,
+                                          retry_json=True)
         if set(data) != set(SECTIONS):
             raise llm.malformed()
         grounded = {name: _ground(data[name], facts) for name in SECTIONS}
@@ -186,10 +198,10 @@ def chat(db, config, source, body):
                     function = dict(name=name, description=description,
                                     parameters=dict(type='object', properties={}, additionalProperties=False))
                     tools.append(dict(type='function', function=function))
-        response = llm.complete(db, config, state, messages, deadline, tools)
+        response, parsed = _json_completion(db, config, state, messages, deadline, tools)
         calls = response.get('tool_calls')
         if not calls:
-            answer = _ground(_parse(response), facts)
+            answer = _ground(parsed, facts)
             with db:
                 db.execute('BEGIN')
                 llm.enabled(db, config, source, state['version'])
