@@ -7,6 +7,7 @@ import { createLab, describe, showDiagnostics, statuses as diagnosticStatuses } 
 import { createWorkspace } from './workspace.js';
 import { parseDeepLink } from './deeplink.js';
 import { createCoach } from './coach.js';
+import { createGrinderPicker } from './grinders.js';
 import { satisfaction, palate, nextActions, preferences, preferenceFields, previousLabel, matchesPrevious, stalePreference, staleLabel,
   mergeFeedback, tastingLabel, setupButton, discardStaleSetup, comparisonKeys } from './feedback.js';
 
@@ -1093,6 +1094,10 @@ async function selectShot(id, source, nextMode = 'detail', section) {
 }
 
 const ready = () => !busy && !dirty && filterParams() === query;
+const openGrinders = createGrinderPicker({ $, element, request, source: () => page?.source_instance });
+for (const button of document.querySelectorAll('[aria-controls="grinderPicker"]')) {
+  button.onclick = () => openGrinders(button.form.elements.grinder);
+}
 const lab = createLab({ request, reviewUrl, writeReview, selectShot, refresh: refreshLab, ready, notify, palate: tags.palate });
 const hub = createWorkspace({ request, reviewUrl, element, notify, ready, source: () => page?.source_instance,
   selectShot, openQuick: lab.openQuick, refreshLab });

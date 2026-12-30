@@ -399,7 +399,7 @@ def test_v4_database_migrates_to_v5_and_keeps_history(db_path, fake_decaid):
     upgraded = store.connect(db_path)
     try:
         store.init_db(upgraded)
-        assert upgraded.execute("PRAGMA user_version").fetchone()[0] == 8 == store.SCHEMA_VERSION
+        assert upgraded.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION
         assert upgraded.execute("SELECT source_shot_id FROM source_shots WHERE source_instance = ?",
                                 (SOURCE,)).fetchall()[0][0] == "keep"
         assert [tuple(row) for row in upgraded.execute("SELECT source_instance FROM notification_baseline")] == [(SOURCE,)]

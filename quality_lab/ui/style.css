@@ -312,6 +312,20 @@ details[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
 #quickError, #beanError { color: #a24328; }
 #lotSelect { min-width: 0; }
 .beanGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.grinderField { position: relative; min-width: 0; }
+.grinderField > button { position: absolute; top: -7px; right: 0; padding: 6px; font-size: 12px; }
+#batchForm .grinderField { margin-top: 14px; }
+#quick .grinderField { margin-top: 12px; }
+#batchForm .grinderField label, #quick .grinderField label { margin-top: 0; }
+#grinderPicker { width: min(460px, 95vw); }
+#grinderForm { margin-top: 16px; }
+#grinderForm #grinderName { margin: 0; }
+#grinderForm button, #grinderPicker > .bar button, #grinderList button { flex-shrink: 0; min-height: 42px; }
+#grinderList { max-height: 52dvh; overflow: auto; }
+#grinderList .bar { border-top: 1px solid var(--line); padding-block: 4px; }
+#grinderList .chooseGrinder { display: grid; gap: 2px; flex: 1; justify-content: start; text-align: left;
+  white-space: normal; overflow-wrap: anywhere; border: 0; padding: 8px; }
+#grinderList .chooseGrinder[aria-current=true] { background: var(--light); color: var(--green); }
 #beanStats h2 { margin: 20px 0 12px; }
 .ageRow { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; padding: 5px 0; }
 @media (max-width: 1200px) {
