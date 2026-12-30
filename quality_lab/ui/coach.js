@@ -217,11 +217,12 @@ export function createCoach({ $, request, element, showEvidence, onChange }) {
     baseUrl.value = state?.base_url || '';
     $('#resetProvider').hidden = !state?.custom_provider;
     $('#aiProvider').textContent = state ? '当前来源 · ' + state.source_instance : '';
-    $('#aiUsage').textContent = state ? '今日调用 ' + state.calls + ' / ' + state.daily_limit + '，已记录令牌 ' + state.tokens : '';
+    $('#aiUsage').textContent = state ? '今日调用 ' + state.calls + ' / ' + (state.daily_limit ? state.daily_limit : '不限')
+      + '，已记录令牌 ' + state.tokens : '';
     $('#aiEnabled').checked = !!state?.enabled;
     $('#aiAuto').checked = !!state?.automatic;
     $('#aiModel').value = state?.model || '';
-    $('#aiLimit').value = state?.daily_limit ?? 30;
+    $('#aiLimit').value = state?.daily_limit ?? 0;
     updateForm();
     if (state && dialog.open) picker.readCache();
     if (changed) onChange();

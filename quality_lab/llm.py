@@ -194,7 +194,7 @@ def save(db: sqlite3.Connection, config: Config, source: str, body: dict) -> dic
             or type(body['enabled']) is not bool or type(body['automatic']) is not bool
             or ('reset_provider' in body and (not reset or body['enabled']))
             or (body['automatic'] and not body['enabled'])
-            or type(body['daily_limit']) is not int or not 1 <= body['daily_limit'] <= 1000
+            or type(body['daily_limit']) is not int or not 0 <= body['daily_limit'] <= 1000
             or not isinstance(body['model'], str)
             or (body['model'] or body['enabled']) and not MODEL_ID.fullmatch(body['model'])):
         raise invalid()
@@ -359,9 +359,13 @@ def complete(db: sqlite3.Connection, config: Config, state: dict, messages: list
         if timeout <= 0:
             raise Error(502, 'ai_timeout', '本次分析超时，请稍后重试。')
         day = db.execute('SELECT local_day(?)', (utc_now_iso(),)).fetchone()[0]
-        reserved = db.execute('''INSERT INTO ai_usage (day, calls, tokens) VALUES (?,1,0)
-                                 ON CONFLICT(day) DO UPDATE SET calls=calls+1 WHERE calls<?''',
-                              (day, state['daily_limit']))
+        if state['daily_limit']:
+            reserved = db.execute('''INSERT INTO ai_usage (day, calls, tokens) VALUES (?,1,0)
+                                     ON CONFLICT(day) DO UPDATE SET calls=calls+1 WHERE calls<?''',
+                                  (day, state['daily_limit']))
+        else:
+            reserved = db.execute('''INSERT INTO ai_usage (day, calls, tokens) VALUES (?,1,0)
+                                     ON CONFLICT(day) DO UPDATE SET calls=calls+1''', (day,))
         if not reserved.rowcount:
             raise Error(429, 'ai_limit', '已达到今日 API 调用上限。')
     try:

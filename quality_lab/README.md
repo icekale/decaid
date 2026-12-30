@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.24.3)
+# Decaid Quality Lab (0.24.4)
 
 Quality Lab 是可独立部署的中文萃取工作台。它从 Decaid 只读同步历史数据，用压力、流量、
 温度和重量曲线对比每一杯。你可以记录口感、管理咖啡豆和磨豆机、追踪调参结果，也可以按需启用云端 AI。
@@ -302,7 +302,7 @@ use a provider with an OpenAI-compatible Chat Completions API over HTTP or HTTPS
    **选择模型** opens a saved list. **刷新列表** requests a new copy and keeps the last
    successful list available on failure. The server caches up to eight lists per source,
    matching the exact endpoint and credential. List requests use zero analysis calls.
-3. Select **为当前来源启用云端 AI**, set a daily limit and choose **保存设置**. The settings
+3. Select **为当前来源启用云端 AI**, set a daily limit or enter `0` for no daily limit, and choose **保存设置**. The settings
    take effect immediately. Choose **测试连接** to send a synthetic JSON question. Check
    evidence formatting and tool support by generating a report and asking a follow-up.
 
@@ -618,7 +618,7 @@ sync returns 200 with `status` set to `partial` and per-shot errors.
 ### AI requests
 
 Read settings for `source_instance`, `version`, `provider`, `base_url`, `custom_provider`, `provider_hash`, `configured`, `enabled`,
-`automatic`, `model`, `daily_limit`, `calls` and `tokens`. To save, POST the returned `source_instance`,
+`automatic`, `model`, `daily_limit`, `calls` and `tokens`. A `daily_limit` of `0` disables the daily quota. To save, POST the returned `source_instance`,
 `version` and `provider_hash` together with booleans `enabled` and `automatic`, a `model` ID (up to 128
 characters) and integer `daily_limit`. Optionally include both `base_url` and `api_key`. An empty
 key reuses a matching credential. To reset the source, omit both fields, send `reset_provider: true`
@@ -637,7 +637,7 @@ For `cached`, `report` and `chat`, include `ai_version` and the review's `source
 `accepted_only` (boolean) default to 30 and false. For `chat` also send `question` (1–240
 characters) and `history` (up to four objects containing `question` and `answer`, answers
 up to 1000 characters). Start with an empty array. Use the latest settings and review after
-a version conflict (409). A depleted daily limit returns 429. Connection failures and
+a version conflict (409). A depleted daily limit returns 429 when the limit is greater than zero. Connection failures and
 invalid provider replies return 502.
 
 ## Local reviews
@@ -652,7 +652,7 @@ selections and notification baselines. Older sources receive a baseline at upgra
 Review responses now include `diagnostics`, `bean` and `golden_match`.
 
 Back up SQLite, the matching `.ai-keys` directory and the Compose configuration before upgrading.
-Versions 0.22.0 through 0.24.3 share schema v10. The 0.21.0 image can open databases up to schema
+Versions 0.22.0 through 0.24.4 share schema v10. The 0.21.0 image can open databases up to schema
 v9. To roll back to 0.21.0, stop Quality Lab,
 move the v10 database, its WAL and SHM files and the matching `.ai-keys` directory aside, then
 restore the complete pre-upgrade backup and start the 0.21.0 image. The restored database

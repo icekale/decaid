@@ -404,7 +404,7 @@
             <label><input type="checkbox" id="aiEnabled"> 为当前来源启用云端 AI</label>
             <label><input type="checkbox" id="aiAuto"> 同步新萃取后自动生成解读</label>
           </div>
-          <label>每日调用上限<input id="aiLimit" type="number" min="1" max="1000" required></label>
+          <label>每日调用上限<input id="aiLimit" type="number" min="0" max="1000" required><small>填写 0 表示不限</small></label>
         </div>
         <details><summary>哪些数据会发送到云端？</summary>
           <p>获取列表只向接口请求模型目录。生成解读会发送本杯和同会话上一杯的指标、评分及历史统计摘要。原始曲线、名称和备注留在本机。自动分析仅处理开启后新萃取的有效记录。</p>
