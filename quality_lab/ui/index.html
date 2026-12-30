@@ -29,6 +29,19 @@
       <button id="goBeans">豆档案</button>
       <button id="aiSettings" aria-haspopup="dialog">AI 设置</button>
     </nav>
+    <label id="sectionPickerWrap" for="sectionPicker">
+      <span class="srOnly">工作台页面</span>
+      <select id="sectionPicker" aria-label="工作台页面">
+        <option value="overview">总览</option>
+        <option value="sessions">会话</option>
+        <option value="learning">学习</option>
+        <option value="history">萃取历史</option>
+        <option value="organize">批量整理</option>
+        <option value="trials">调参实验</option>
+        <option value="beans">豆档案</option>
+        <option value="ai">AI 设置</option>
+      </select>
+    </label>
     <span class="source" id="source"></span>
     <span id="lastSync"></span>
     <button id="sync" disabled><svg><use href="#syncIcon"/></svg>同步历史</button>
