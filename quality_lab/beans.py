@@ -6,12 +6,13 @@ from collections import Counter, defaultdict
 from datetime import date
 from statistics import median
 
+from . import grinders
 from .canonical import canonical_json
 from .profiles import display_name
 from .reviews import ReviewConflict
 from .time_utils import parse_iso_datetime, utc_now_iso
 
-SCHEMA_SQL = """
+SCHEMA_SQL = grinders.SCHEMA_SQL + """
 CREATE TABLE IF NOT EXISTS bean_batches (
     source_instance TEXT NOT NULL, batch TEXT NOT NULL, details TEXT NOT NULL,
     PRIMARY KEY (source_instance, batch)
@@ -27,7 +28,8 @@ CREATE TABLE IF NOT EXISTS bean_links (
     FOREIGN KEY (source_instance, source_shot_id) REFERENCES source_shots(source_instance, source_shot_id),
     FOREIGN KEY (source_instance, batch) REFERENCES bean_batches(source_instance, batch)
 );
-CREATE VIEW IF NOT EXISTS lab_shots AS
+DROP VIEW IF EXISTS lab_shots;
+CREATE VIEW lab_shots AS
 WITH effective AS (
 SELECT s.*, c.recipe, o.actual_yield, o.actual_dose_weight,
        c.recipe IS NOT NULL AND s.complete = 1 AND s.state IN ('accepted','pending')
@@ -37,18 +39,21 @@ SELECT s.*, c.recipe, o.actual_yield, o.actual_dose_weight,
        coalesce(trim(json_extract(s.review_json, '$.coffee_batch')), nullif(trim(s.batch),''),
                 CASE WHEN nullif(trim(s.coffee),'') IS NULL THEN l.batch END) AS lot,
        l.batch AS linked_batch,
-       coalesce(json_extract(s.review_json, '$.grinder'), nullif(s.grinder,''), l.grinder) AS mill,
+       coalesce(json_extract(s.review_json, '$.grinder'), nullif(s.grinder,''), l.grinder) AS recorded_mill,
+       g.name AS default_grinder,
        coalesce(json_extract(s.review_json, '$.grind_setting'), s.setting,
                 CASE WHEN coalesce(json_extract(s.review_json, '$.grinder'),nullif(s.grinder,''),l.grinder)
                           IS l.grinder THEN l.setting END) AS dial,
        json_extract(s.review_json, '$.golden') AS golden
 FROM current_reviews s JOIN curve_index c ON c.revision_id=s.current_revision_id
 JOIN outcome_labels o ON o.revision_id=s.current_revision_id
+LEFT JOIN grinder_links g ON g.source_instance=s.source_instance AND g.source_shot_id=s.source_shot_id
 LEFT JOIN bean_links l ON l.source_instance=s.source_instance AND l.source_shot_id=s.source_shot_id
     AND nullif(trim(s.batch),'') IS NULL AND nullif(trim(s.coffee),'') IS NULL
     AND coalesce(trim(json_extract(s.review_json, '$.coffee_batch')), l.batch)=l.batch
 )
-SELECT e.*, json_extract(b.details, '$.name') AS bean_name, json_extract(b.details, '$.roaster') AS bean_roaster,
+SELECT e.*, coalesce(e.recorded_mill, e.default_grinder) AS mill,
+       json_extract(b.details, '$.name') AS bean_name, json_extract(b.details, '$.roaster') AS bean_roaster,
        json_extract(b.details, '$.roast_date') AS roast_date
 FROM effective e LEFT JOIN bean_batches b ON e.source_instance=b.source_instance AND e.lot=b.batch;
 """
@@ -138,7 +143,8 @@ def detail(db: sqlite3.Connection, source: str, key: str) -> dict:
         origin = "automatic" if row["linked_batch"] else "source"
     return {"batch": row["lot"], "origin": origin, "name": row["bean_name"], "roaster": row["bean_roaster"],
             "age": _age(row["day"], row["roast_date"]), "linked_batch": row["linked_batch"],
-            "grinder": row["mill"], "grind_setting": row["dial"], "eligible": bool(row["eligible"])}
+            "grinder": row["mill"], "grinder_default": row["recorded_mill"] is None and row["default_grinder"] is not None,
+            "grind_setting": row["dial"], "eligible": bool(row["eligible"])}
 
 
 def _summary(items: list) -> dict:

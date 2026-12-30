@@ -6,9 +6,10 @@ export function createGrinderPicker({ $, element, request, source }) {
   const form = $('#grinderForm');
   const search = $('#grinderName');
   const submit = $('#addGrinder');
+  const newDefault = $('#newDefaultGrinder');
   const list = $('#grinderList');
   const status = $('#grinderStatus');
-  let target, origin, items;
+  let target, origin, items, defaultName;
   let generation = 0;
 
   function choose(name) {
@@ -23,25 +24,33 @@ export function createGrinderPicker({ $, element, request, source }) {
     const name = search.value.trim();
     const query = name.toLowerCase();
     const matches = items.filter(item => item.name.toLowerCase().includes(query));
+    const exact = matches.find(item => item.name === name);
     submit.disabled = !name;
-    submit.textContent = matches.some(item => item.name === name && item.favorite) ? '选用' : '保存并选用';
-    status.textContent = matches.length ? '点击机型选用 · 常用置顶'
-      : name ? '未找到匹配机型，可保存为常用。' : '输入机型，保存你的第一台磨豆机。';
+    submit.textContent = exact?.favorite ? '选用' : '保存并选用';
+    newDefault.hidden = !name || !!exact;
+    status.textContent = defaultName ? '当前默认 · ' + defaultName : '尚未设置默认磨豆机';
+    if (!matches.length) status.textContent += name ? ' · 未找到匹配机型' : ' · 可输入新机型';
     list.replaceChildren();
     for (const item of matches) {
+      const active = item.name === defaultName;
       const row = element('div', null, 'bar');
       const pick = element('button', item.name, 'chooseGrinder');
       const details = [];
-      if (item.favorite) details.push('常用');
+      if (active) details.push('默认');
+      else if (item.favorite) details.push('常用');
       if (item.count) details.push('萃取 ' + item.count + ' 杯');
       if (!details.length) details.push(item.draft ? '当前填写' : '豆档案');
       pick.append(element('small', details.join(' · ')));
       if (item.name === target.value.trim()) pick.setAttribute('aria-current', 'true');
       pick.onclick = () => choose(item.name);
       const favorite = element('button', item.favorite ? '移出常用' : '设为常用', 'link');
+      favorite.hidden = active;
       favorite.setAttribute('aria-label', favorite.textContent + ' ' + item.name);
       favorite.onclick = () => update({ name: item.name, favorite: !item.favorite });
-      row.append(pick, favorite);
+      const toggle = element('button', active ? '取消默认' : '设为默认', 'defaultGrinder');
+      toggle.setAttribute('aria-label', toggle.textContent + ' ' + item.name);
+      toggle.onclick = () => update({ name: item.name, default: !active });
+      row.append(pick, favorite, toggle);
       list.append(row);
     }
   }
@@ -62,6 +71,7 @@ export function createGrinderPicker({ $, element, request, source }) {
       }
       if (select) return choose(change.name);
       items = data.items;
+      defaultName = data.default;
       const current = target.value.trim();
       if (current && !items.some(item => item.name === current)) {
         items = [{ name: current, draft: true }, ...items];
@@ -81,6 +91,7 @@ export function createGrinderPicker({ $, element, request, source }) {
 
   dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
   search.oninput = draw;
+  newDefault.onclick = () => update({ name: search.value.trim(), default: true });
   form.onsubmit = event => {
     event.preventDefault();
     const name = search.value.trim();
@@ -94,6 +105,7 @@ export function createGrinderPicker({ $, element, request, source }) {
     origin = source();
     items = null;
     search.value = '';
+    newDefault.hidden = true;
     submit.disabled = true;
     submit.textContent = '保存并选用';
     list.replaceChildren();

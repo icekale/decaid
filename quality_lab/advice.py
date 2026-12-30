@@ -48,8 +48,6 @@ def imported_setting(value) -> str | None:
 
 
 def with_linked_batch(review: dict, batch: str | None, grinder: str | None, setting: str | None) -> dict:
-    if not batch:
-        return review
     defaults = {"coffee_batch": batch, "grinder": grinder, "grind_setting": setting}
     return {**{key: value for key, value in defaults.items() if value}, **review}
 

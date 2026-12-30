@@ -681,10 +681,12 @@ function drawReview(review = view.review || {}) {
   $('#markGolden').textContent = view.review?.golden ? '取消收藏' : view.state === 'pending' ? '纳入分析并收藏' : '收藏本杯';
   const context = view.shot.workflow?.context || {};
   form.elements.coffee_batch.placeholder = view.bean.batch || context.coffeeName || '同一批次请用相同名称';
+  if (view.bean.grinder_default && !review.grinder) form.elements.grinder.value = view.bean.grinder;
   form.elements.grinder.placeholder = view.bean.grinder || '型号或编号';
   form.elements.grind_setting.placeholder = view.bean.grind_setting || '刻度';
   const origins = { manual: '本地标注', automatic: '新杯自动关联', source: 'Decaid 批次' };
   $('#beanOrigin').textContent = view.bean.batch ? origins[view.bean.origin] + ' · ' + view.bean.batch : '选择豆档案中的批次或输入新批次。';
+  if (view.bean.grinder_default) $('#beanOrigin').textContent += '  本杯默认磨豆机 · ' + view.bean.grinder;
   updateEnjoyment();
   $('#clear').disabled = !view.review;
   $('#versions').hidden = !view.history.length;
@@ -739,6 +741,7 @@ function readReview() {
     const value = input.type === 'text' ? input.value.trim() : input.value;
     if (value !== '') review[input.name] = input.type === 'number' ? input.valueAsNumber : value;
   }
+  if (view.bean.grinder_default && review.grinder === view.bean.grinder) delete review.grinder;
   return review;
 }
 

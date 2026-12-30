@@ -167,7 +167,8 @@ def history(db: sqlite3.Connection, source: str, filters: dict[str, str],
             offset = match[0] // limit * limit
     rows = db.execute(
         """SELECT source_shot_id, shot_timestamp, profile_title, soft_deleted_at,
-                  coffee, roaster, grinder, setting, duration_seconds, consistency, complete,
+                  coffee, roaster, CASE WHEN state = 'stale' THEN grinder ELSE mill END AS grinder,
+                  setting, duration_seconds, consistency, complete,
                   actual_dose_weight, actual_yield, state, rating, pressure_mae, flow_mae, lot, golden, bean_name,
                   json_extract(review_json, '$.satisfaction') AS satisfaction
            FROM lab_shots

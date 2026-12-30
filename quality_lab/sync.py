@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from tempfile import TemporaryFile
 from typing import Any, Callable, Iterator, Sequence, TextIO
 
-from . import beans, notify
+from . import beans, grinders, notify
 from .canonical import (
     SourceDataError,
     canonical_json,
@@ -281,6 +281,7 @@ def reconcile(
 
                 if existing_shot is None:
                     beans.link_new(connection, source_instance, shot_id)
+                    grinders.link_new(connection, source_instance, shot_id, timestamp_utc, profile_title)
 
             if existing_shot is None:
                 new_shots.append(notify.NewShot(shot_id, timestamp_utc, input_hash))

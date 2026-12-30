@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.21.0)
+# Decaid Quality Lab (0.22.0)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -378,6 +378,19 @@ the pin. Names in history and bean records remain available. Picking a name fill
 the grinder field. You can also type it directly or leave it blank. Set the dial separately
 and save the form as usual.
 
+Choose **设为默认** next to a model or type a new name and choose **保存并设为默认**.
+This pins the grinder and applies it to future shots for this source across browsers.
+**取消默认** ends automatic selection and keeps the favorite. These controls leave the
+current draft alone. To choose a different grinder for just one shot, pick its name
+or type it in the review or quick tasting form.
+
+Full and incremental sync capture the default in effect at extraction time on first
+import, including shots received after a switch. This requires a timestamp with an
+offset and a named profile outside maintenance. The grinder comes from the local review,
+Decaid model or ID, automatically linked bean record, then the captured default, in that
+order. The default supplies only a name. Each cup keeps its original selection across
+resyncs. Saving a tasting score alone allows later Decaid corrections to take precedence.
+
 **待品饮** lists eligible shots missing both satisfaction and a numeric rating. A visible workspace offers a quick card for a fresh
 unreviewed shot within 30 minutes at startup or after sync. **稍后评价** leaves it in the queue.
 Choose a satisfaction level or open **更多选项** and select a 0–10 rating. **保存品饮并纳入分析**
@@ -548,7 +561,7 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/api/v1/tastings` | Eligible shots awaiting satisfaction or a rating, newest first |
 | GET | `/api/v1/learning` | Per-profile rating gate progress for the next shot and the reference shot, tuning conditions and data gaps |
 | GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
-| GET, POST | `/api/v1/grinder-profiles` | List grinder names or update one favorite for the current source |
+| GET, POST | `/api/v1/grinder-profiles` | List grinder names or update a favorite or default for the current source |
 | GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups, sessions and active bean |
 | GET | `/api/v1/ai/settings` | Current source, version, provider address, configuration status, model, options and daily usage |
 | POST | `/api/v1/ai/settings` | Save the source's provider, consent, model and limits and return the updated settings |
@@ -610,23 +623,28 @@ invalid provider replies return 502.
 
 Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
 bound to loopback. Source credentials are supplied to the Python client through its environment.
-The first launch upgrades v1–v8 to schema v9 and indexes existing revisions in one transaction.
-Schema v9 adds source-specific grinder favorites. The upgrade
+The first launch upgrades v1–v9 to schema v10 and indexes existing revisions in one transaction.
+Schema v10 adds grinder selection history and per-shot links. Existing shots retain their
+recorded grinders and every source starts with the default unset. The upgrade
 preserves AI consent, daily usage, reports, queued work, reviews, session settings, batch
 selections and notification baselines. Older sources receive a baseline at upgrade.
 Review responses now include `diagnostics`, `bean` and `golden_match`.
 
 Back up SQLite, the matching `.ai-keys` directory and the Compose configuration before upgrading.
-The 0.20.2 image can open databases up to schema v8. To roll back from 0.21.0, stop Quality Lab,
-move the v9 database, its WAL and SHM files and the matching `.ai-keys` directory aside, then
-restore the complete pre-upgrade backup and start the 0.20.2 image. The restored database
-reflects the time of the backup. Keep any later annotations with the v9 copy.
+The 0.21.0 image can open databases up to schema v9. To roll back from 0.22.0, stop Quality Lab,
+move the v10 database, its WAL and SHM files and the matching `.ai-keys` directory aside, then
+restore the complete pre-upgrade backup and start the 0.21.0 image. The restored database
+reflects the time of the backup. Keep any later annotations with the v10 copy.
 
-Both grinder profile methods return `source_instance` and `items` ordered by favorite status,
-shot count and name. Each item has `name`, `count` and `favorite`. POST an object such as
+Both grinder profile methods return `source_instance`, `default` (name or null) and `items` ordered by
+default first, favorite status, shot count and name. Each item has `name`, `count` and `favorite`. POST
 `{"source_instance":"decaid-local","name":"K6","favorite":true}` to pin a grinder or use
-`false` to unpin it. Repeating the same update is safe. A name is a trimmed, case-sensitive
-string of 1–120 printable characters. Favorites live in Quality Lab's SQLite database.
+`false` to unpin it. Unpinning the active default also clears it. POST
+`{"source_instance":"decaid-local","name":"K6","default":true}` to set the default or use
+`false` to clear it if the name still matches. Send one of `favorite` or `default` per request.
+Repeating the same update is safe. A name is a trimmed, case-sensitive string of 1–120 printable
+characters. The review's `bean.grinder_default` indicates when `bean.grinder` comes from the
+captured default. Favorites and defaults live in Quality Lab's SQLite database.
 
 For a bean register POST, send `source_instance`, the register's `version` as `expected_version`,
 and `active` (a registered batch ID or null). An optional `batch` object creates or replaces a
