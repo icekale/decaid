@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "decaid-quality-lab"
-version = "0.24.0"
+version = "0.24.1"
 description = "Telemetry-first shot analysis and local annotation for Decaid."
 requires-python = ">=3.11"
 dependencies = ["tzdata; sys_platform == 'win32'"]

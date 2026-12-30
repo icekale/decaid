@@ -73,6 +73,32 @@ def malformed():
     return Error(502, 'ai_response', '模型回复格式或引用有误，请重试或更换模型。')
 
 
+def json_content(message: dict):
+    if not isinstance(message, dict) or message.get('refusal'):
+        raise malformed()
+    content = message.get('content')
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if not isinstance(part, dict) or part.get('type') not in ('text', 'output_text'):
+                raise malformed()
+            text = part.get('text')
+            if not isinstance(text, str):
+                raise malformed()
+            parts.append(text)
+        content = ''.join(parts)
+    if not isinstance(content, str):
+        raise malformed()
+    content = content.strip()
+    fenced = re.fullmatch(r'```(?:json)?\s*([\s\S]*?)\s*```', content, re.IGNORECASE)
+    if fenced:
+        content = fenced.group(1).strip()
+    try:
+        return strict_json_loads(content)
+    except (ValueError, TypeError, RecursionError):
+        raise malformed() from None
+
+
 def _key_directory(config: Config) -> Path:
     return config.db_path.with_name(config.db_path.name + '.ai-keys')
 
@@ -359,10 +385,7 @@ def test_connection(db, config, source, body):
         raise invalid()
     messages = [dict(role='user', content='Reply in JSON with {"ok":true}.')]
     message = complete(db, config, state, messages, time.monotonic() + 15)
-    try:
-        reply = strict_json_loads(message.get('content'))
-    except ValueError:
-        raise malformed() from None
+    reply = json_content(message)
     if not isinstance(reply, dict) or reply.get('ok') is not True:
         raise malformed()
     return enabled(db, config, source, state['version'])
