@@ -32,7 +32,8 @@ export function plot(canvas, points, index, columns, perShot = false) {
   canvas.width = width * scale;
   canvas.height = height * scale;
   ctx.scale(scale, scale);
-  ctx.font = '12px system-ui';
+  const narrow = width < 380;
+  ctx.font = (narrow ? '11px' : '12px') + ' system-ui';
   ctx.fillStyle = '#667973';
   ctx.textAlign = 'center';
   const values = points.map(point => point.value).filter(Number.isFinite);
@@ -63,7 +64,7 @@ export function plot(canvas, points, index, columns, perShot = false) {
   ctx.lineWidth = 2.25;
   ctx.strokeStyle = '#168365';
   const multipleYears = points[0].day.slice(0, 4) !== points.at(-1).day.slice(0, 4);
-  const spacing = multipleYears ? 78 : 54;
+  const spacing = multipleYears ? (narrow ? 66 : 78) : (narrow ? 46 : 54);
   const labelX = i => Math.min(x(i), width - spacing / 2 + 3);
   const dateLabel = day => day.slice(multipleYears ? 2 : 5).replaceAll('-', '/');
   const stride = Math.ceil(spacing / step);

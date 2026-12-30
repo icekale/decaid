@@ -102,6 +102,8 @@ export function createWorkspace({ request, reviewUrl, element, notify, ready, so
   function display(next) {
     page = next;
     generation++;
+    const picker = $('#sectionPicker');
+    if (picker) picker.value = next;
     for (const tab of document.querySelectorAll('[data-page]')) {
       if (tab.dataset.page === next) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
@@ -156,5 +158,14 @@ export function createWorkspace({ request, reviewUrl, element, notify, ready, so
   for (const tab of document.querySelectorAll('[data-page]')) tab.onclick = () => go(tab.dataset.page);
   $('#reloadHub').onclick = refresh;
   $('#goBeans').onclick = $('#editBag').onclick = () => $('#beans').click();
+  const picker = $('#sectionPicker');
+  if (picker) picker.onchange = event => {
+    const next = event.target.value;
+    if (next === 'beans' || next === 'ai') {
+      event.target.value = page;
+      return $('#' + (next === 'beans' ? 'goBeans' : 'aiSettings')).click();
+    }
+    go(next);
+  };
   return { refresh, showHistory: () => display('history'), start: pages.trials.start };
 }

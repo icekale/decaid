@@ -216,6 +216,31 @@
   #organize .formGrid input { padding-inline: 5px; }
   #trials .pair button { padding: 10px; }
 }
+
+@media (max-width: 790px) {
+  #sections { display: none; }
+  #sectionPickerWrap { display: block; order: 1; width: 100%; margin-top: 4px; }
+  #sectionPicker { width: 100%; min-height: 42px; border-color: #b8daca; background: #f6fcf8; color: var(--green); font-weight: 650; }
+  #daily { height: 196px; margin-block: 10px 14px; }
+  #series { max-width: 54%; }
+  .timeline .bar:first-child { align-items: flex-start; }
+  .timeline .bar:first-child h2 { padding-top: 7px; }
+  #point { margin-left: 0; }
+  #plot canvas { height: clamp(224px, 32vh, 286px); }
+  #plot canvas.split { height: clamp(310px, 43vh, 390px); }
+  #chartFoot { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; line-height: 1.45; }
+  #chartFoot span:last-child { grid-column: 1 / -1; margin-left: 0; }
+}
+
+@media (max-width: 420px) {
+  #hub { padding-inline: 10px; }
+  #overview .card { padding-inline: 12px; }
+  #daily { height: 188px; }
+  #series { max-width: 58%; font-size: 12px; padding-inline: 7px; }
+  #plot canvas { height: 218px; }
+  #plot canvas.split { height: 300px; }
+  #chartFoot { font-size: 11px; }
+}
 @media (max-width: 480px) {
   #totals button { gap: 1px; }
   #totals strong { font-size: clamp(19px, 6vw, 24px); }
