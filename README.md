@@ -50,12 +50,30 @@ complexity of machine communication and device connectivity.
 
 ## Quality Lab
 
-Quality Lab is a standalone Docker companion for reviewing Decaid shots. Compare pressure,
-flow, temperature and weight curves, record tasting notes and track grind adjustments across shots.
+Quality Lab is the shot-history workspace shipped in this repository as an independent Docker
+companion. It connects to a running Decaid instance through its read-only history API and keeps
+its own SQLite database, so the review workspace can run separately from the skin and the machine
+control service. It does not control the espresso machine or write reviews back to Decaid.
 
-Quality Lab 是独立部署的中文萃取工作台。它从 Decaid 只读同步萃取历史，支持曲线对比、品饮标注、
-豆批次和磨豆机管理。设好默认磨豆机后，可批量关联已有刻度的历史萃取，并在下次品饮时带出上次刻度。
-[使用说明与 Docker 部署](quality_lab/README.md)
+Quality Lab provides a Chinese web UI for:
+
+- comparing pressure, flow, temperature and weight curves
+- recording tasting notes, ratings and review status
+- organizing coffee batches and grinder profiles
+- carrying grinder and dial settings between shots
+- grouping brew sessions and tracking tuning experiments
+- discovering a Decaid device on the LAN and incrementally syncing new shots
+- generating optional evidence-linked reports through a configured cloud AI API
+
+The service is located under [`quality_lab/`](quality_lab/), includes its own Dockerfile and
+Compose configuration, and can be deployed without rebuilding the Flutter skin. The full guide
+covers local Docker, Unraid, LAN discovery, synchronization, backups and the HTTP API.
+
+Quality Lab 是独立部署的中文萃取工作台。它从 Decaid 只读同步萃取历史，数据保存在自己的 SQLite
+数据库中。你可以在不影响 Decaid 设备控制和皮肤运行的情况下查看曲线、标注品饮、管理豆批次和磨豆机、
+追踪调参实验，并按需启用云端 AI 解读。
+
+[Quality Lab 使用说明与 Docker 部署](quality_lab/README.md)
 
 ## Decent Account
 
