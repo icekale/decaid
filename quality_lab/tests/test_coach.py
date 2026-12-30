@@ -71,7 +71,7 @@ def test_v6_migration_keeps_saved_history_and_starts_off(db_path, fake_decaid):
     with closing(store.connect(db_path)) as db:
         store.init_db(db)
         store.init_db(db)
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 8
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
         assert reviews.events(db, SOURCE, '1') == before
         assert not llm.settings(db, load_config({}), SOURCE)['enabled']
@@ -136,7 +136,7 @@ def test_v7_upgrade_keeps_operator_consent_and_usage(db, db_path):
     store.init_db(db)
     store.init_db(db)
     state = llm.settings(db, config, SOURCE)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 8 == store.SCHEMA_VERSION
+    assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
     assert state['enabled'] and not state['custom_provider'] and state['version'] == 4
     assert state['calls'] == 2 and state['tokens'] == 90
     assert KEY not in str(state)

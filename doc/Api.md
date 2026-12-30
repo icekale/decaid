@@ -1423,6 +1423,10 @@ from normal scan results; it is never a persisted `grinderId`.
 
 ### Grinder Records
 
+Decaid stores grinder records on the host. Quality Lab serves its per-source grinder favorites
+on its own HTTP server through `GET` and `POST /api/v1/grinder-profiles`. See the
+[Quality Lab API](../quality_lab/README.md#local-reviews).
+
 | Method | Path | Description | Handler |
 |--------|------|-------------|---------|
 | GET | `/api/v1/grinders` | List all grinders | `grinders_handler.dart` |

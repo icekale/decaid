@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
-from . import (advice, batches, beans, diagnostics, experiments, golden, insights, llm, notify, prediction,
+from . import (advice, batches, beans, diagnostics, experiments, golden, grinders, insights, llm, notify, prediction,
                reports, reviews, sessions)
 from .canonical import canonical_json
 from .features import (
@@ -22,7 +22,7 @@ from .profiles import display_name
 from .rules import evaluate
 from .time_utils import local_datetime, parse_iso_datetime, to_utc_iso
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS source_shots (
@@ -159,7 +159,7 @@ def init_db(connection: sqlite3.Connection) -> None:
             connection.executescript("BEGIN IMMEDIATE;" + SCHEMA_SQL + reviews.SCHEMA_SQL
                                      + diagnostics.SCHEMA_SQL + beans.SCHEMA_SQL + batches.SCHEMA_SQL
                                      + experiments.SCHEMA_SQL + notify.SCHEMA_SQL + sessions.SCHEMA_SQL
-                                     + llm.SCHEMA_SQL)
+                                     + llm.SCHEMA_SQL + grinders.SCHEMA_SQL)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         connection.execute("""CREATE INDEX IF NOT EXISTS idx_active_shots_utc
                               ON source_shots(source_instance, shot_timestamp_utc, source_shot_id)

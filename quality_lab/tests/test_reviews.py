@@ -155,6 +155,9 @@ def test_browser_boundary_and_malformed_reviews(shot_api):
     assert "AI 设置".encode() in html
     assert "满意度、复刻意愿和偏好".encode() in html
     assert _request(base + "/ui/coach.js")[0] == 200
+    assert "磨豆机档案".encode() in html
+    assert html.count(b'aria-controls="grinderPicker"') == 4
+    assert _request(base + "/ui/grinders.js")[0] == 200
     assert _request(base + "/ui/findings.js")[0] == 200
     assert _request(base + "/ui/plot.js")[0] == 200
     assert _request(base + "/ui/../config.py")[0] == 404

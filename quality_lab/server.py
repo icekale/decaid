@@ -18,7 +18,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from typing import Any
 
-from . import (__version__, batches, beans, coach, diagnostics, experiments, golden, learning, llm, notify,
+from . import (__version__, batches, beans, coach, diagnostics, experiments, golden, grinders, learning, llm, notify,
                overview, reviews, sessions, similar)
 from .canonical import strict_json_loads
 
@@ -55,6 +55,7 @@ ASSETS = {
     "/ui/report.js": ("report.js", "text/javascript"),
     "/ui/coach.js": ("coach.js", "text/javascript"),
     "/ui/lab.js": ("lab.js", "text/javascript"),
+    "/ui/grinders.js": ("grinders.js", "text/javascript"),
     "/ui/overview.js": ("overview.js", "text/javascript"),
     "/ui/workspace.js": ("workspace.js", "text/javascript"),
     "/ui/sessions.js": ("sessions.js", "text/javascript"),
@@ -268,6 +269,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
         readers = {"/api/v1/batches": batches.history,
                    "/api/v1/experiments": experiments.history,
                    "/api/v1/diagnostics": diagnostics.analyze, "/api/v1/beans": beans.book,
+                   "/api/v1/grinder-profiles": grinders.catalog,
                    "/api/v1/tastings": beans.tastings,
                    "/api/v1/learning": learning.summary}
         if path in readers:
@@ -337,6 +339,7 @@ class QualityLabHandler(BaseHTTPRequestHandler):
             return
         operations = {"/api/v1/batches/preview": batches.preview, "/api/v1/batches": batches.apply,
                       "/api/v1/experiments": experiments.save, "/api/v1/sessions": sessions.save,
+                      "/api/v1/grinder-profiles": grinders.save,
                       "/api/v1/batches/undo": batches.undo}
         if path in operations:
             self._review(None, query, operations[path])

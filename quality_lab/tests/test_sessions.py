@@ -41,7 +41,7 @@ def test_v5_with_feedback_upgrades_once(db_path, fake_decaid):
     with closing(store.connect(db_path)) as db:
         store.init_db(db)
         store.init_db(db)
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 8
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert reviews.events(db, SOURCE, '0') == before
         assert store.review_detail(db, SOURCE, '1', False)['session']['previous']['source_shot_id'] == '0'
         assert not db.execute('PRAGMA foreign_key_check').fetchall()

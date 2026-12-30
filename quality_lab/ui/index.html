@@ -113,7 +113,9 @@
           <form id="batchForm" class="card"><h2>批量操作</h2>
             <select id="batchKind" aria-label="批量操作"><option value="fill">补齐空白参数</option><option value="exclude">排除未标注样本</option></select>
             <div id="fillFields"><label>豆批次<input name="coffee_batch" list="lots" maxlength="120" placeholder="选择或输入批次编号"></label>
-              <label>磨豆机<input name="grinder" maxlength="120"></label><label>研磨刻度<input name="grind_setting" maxlength="120"></label></div>
+              <div class="grinderField"><label>磨豆机<input name="grinder" maxlength="120" placeholder="选填"></label>
+                <button type="button" class="link" aria-haspopup="dialog" aria-controls="grinderPicker">选档案</button></div>
+              <label>研磨刻度<input name="grind_setting" maxlength="120"></label></div>
             <p id="batchHelp" class="small"></p><small>批量操作后，若其中任一杯被修改或删除，整批将无法撤销。</small>
             <button class="primary" id="previewBatch">预览变更</button>
           </form>
@@ -346,7 +348,8 @@
           <details id="setupFields"><summary>咖啡豆与研磨</summary>
             <label>豆名或批次<input name="coffee_batch" list="lots" maxlength="120" placeholder="同一批次请用相同名称"></label>
             <div class="bar">
-              <label>磨豆机<input name="grinder" maxlength="120"></label>
+              <div class="grinderField"><label>磨豆机<input name="grinder" maxlength="120"></label>
+                <button type="button" class="link" aria-haspopup="dialog" aria-controls="grinderPicker">选档案</button></div>
               <label>研磨刻度<input name="grind_setting" maxlength="120"></label>
             </div>
             <small id="beanOrigin"></small>
@@ -432,6 +435,15 @@
     </form>
   </dialog>
   <datalist id="lots"></datalist>
+  <dialog id="grinderPicker" class="labDialog" aria-labelledby="grinderTitle">
+    <div class="bar"><h2 id="grinderTitle">磨豆机档案</h2><button data-close>取消</button></div>
+    <form id="grinderForm" class="bar">
+      <input type="search" id="grinderName" maxlength="120" aria-label="搜索或输入磨豆机名称" placeholder="搜索或输入新机型" autocomplete="off">
+      <button id="addGrinder" class="primary" disabled>保存并选用</button>
+    </form>
+    <p id="grinderStatus" role="status"></p>
+    <div id="grinderList"></div>
+  </dialog>
   <dialog id="queue" class="labDialog" aria-labelledby="queueTitle">
     <div class="bar"><h2 id="queueTitle"></h2><button data-close>关闭</button></div>
     <p id="queueSummary" role="status"></p>
@@ -453,7 +465,11 @@
         <div id="quickScores" class="options"></div>
         <div class="bar"><b>愿意复刻</b><div id="quickRepeat" class="options"></div></div>
         <label>豆批次<input name="coffee_batch" list="lots" maxlength="120"></label>
-        <div class="bar"><label>磨豆机<input name="grinder" maxlength="120"></label><label>刻度<input name="grind_setting" maxlength="120"></label></div>
+        <div class="bar">
+          <div class="grinderField"><label>磨豆机<input name="grinder" maxlength="120"></label>
+            <button type="button" class="link" aria-haspopup="dialog" aria-controls="grinderPicker">选档案</button></div>
+          <label>刻度<input name="grind_setting" maxlength="120"></label>
+        </div>
         <label>实际粉量 g<input name="dose_g" type="number" min="0" max="1000" step="any" inputmode="decimal"></label>
       </details>
       <p role="alert" id="quickError" hidden></p>
@@ -473,7 +489,8 @@
         <label>烘焙日期<input type="date" name="roast_date"></label>
         <label>处理方式<input name="process" maxlength="120"></label>
         <label>烘焙程度<input name="level" maxlength="120"></label>
-        <label>磨豆机<input name="grinder" maxlength="120"></label>
+        <div class="grinderField"><label>磨豆机<input name="grinder" maxlength="120" placeholder="选填"></label>
+          <button type="button" class="link" aria-haspopup="dialog" aria-controls="grinderPicker">选档案</button></div>
         <label>研磨刻度<input name="grind_setting" maxlength="120"></label>
         <label>常用粉量 g<input name="dose" type="number" step="any" min="0.01" max="1000"></label>
         <label class="goldCheck"><input type="checkbox" name="active">设为当前批次</label>
