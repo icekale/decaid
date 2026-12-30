@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.22.0)
+# Decaid Quality Lab (0.23.0)
 
 Quality Lab reads historical shots from Decaid, stores revisions in its own SQLite database and
 measures how closely each shot followed the machine's reported setpoints. It runs as a standalone
@@ -374,9 +374,8 @@ Use **磨豆机 → 选档案** in a review, quick tasting, batch fill or bean r
 part of a name or pick a grinder from prior shots and bean records. **设为常用** pins
 a name for the current Decaid source across browsers. To register a new grinder before
 its first shot, type its name in the picker and choose **保存并选用**. **移出常用** removes
-the pin. Names in history and bean records remain available. Picking a name fills only
-the grinder field. You can also type it directly or leave it blank. Set the dial separately
-and save the form as usual.
+the pin. Names in history and bean records remain available. You can also type a grinder
+name directly or leave it blank. Batch fill and bean records keep the dial as a separate field.
 
 Choose **设为默认** next to a model or type a new name and choose **保存并设为默认**.
 This pins the grinder and applies it to future shots for this source across browsers.
@@ -388,8 +387,15 @@ Full and incremental sync capture the default in effect at extraction time on fi
 import, including shots received after a switch. This requires a timestamp with an
 offset and a named profile outside maintenance. The grinder comes from the local review,
 Decaid model or ID, automatically linked bean record, then the captured default, in that
-order. The default supplies only a name. Each cup keeps its original selection across
-resyncs. Saving a tasting score alone allows later Decaid corrections to take precedence.
+order. Each cup keeps its original selection across resyncs.
+
+When the current review, Decaid and the linked bean record all lack a dial, quick tasting
+and local review prefill **上次刻度** for the selected grinder. Quality Lab looks up the most
+recent earlier reading from that grinder and Decaid source by extraction time, including
+corrections saved since the last sync. Switching grinders updates the suggestion until you
+type a setting. Choose **确认本杯刻度** to use the suggested value or edit it directly, then
+save the form. **撤销** returns the value to a suggestion before saving. Saving a score alone
+keeps the suggestion out of measurements and allows later Decaid corrections to take precedence.
 
 **待品饮** lists eligible shots missing both satisfaction and a numeric rating. A visible workspace offers a quick card for a fresh
 unreviewed shot within 30 minutes at startup or after sync. **稍后评价** leaves it in the queue.
@@ -631,7 +637,8 @@ selections and notification baselines. Older sources receive a baseline at upgra
 Review responses now include `diagnostics`, `bean` and `golden_match`.
 
 Back up SQLite, the matching `.ai-keys` directory and the Compose configuration before upgrading.
-The 0.21.0 image can open databases up to schema v9. To roll back from 0.22.0, stop Quality Lab,
+Versions 0.22.0 and 0.23.0 share schema v10. The 0.21.0 image can open databases up to schema
+v9. To roll back to 0.21.0, stop Quality Lab,
 move the v10 database, its WAL and SHM files and the matching `.ai-keys` directory aside, then
 restore the complete pre-upgrade backup and start the 0.21.0 image. The restored database
 reflects the time of the backup. Keep any later annotations with the v10 copy.
@@ -645,6 +652,12 @@ default first, favorite status, shot count and name. Each item has `name`, `coun
 Repeating the same update is safe. A name is a trimmed, case-sensitive string of 1–120 printable
 characters. The review's `bean.grinder_default` indicates when `bean.grinder` comes from the
 captured default. Favorites and defaults live in Quality Lab's SQLite database.
+
+The review's `bean.previous_grind_settings` maps grinder names to recorded dial strings for
+prefilling a draft. It is empty for an ineligible cup, a missing UTC timestamp or an existing
+effective dial. Only eligible earlier cups with a manual or matching Decaid reading contribute.
+Conflicting readings at the latest timestamp omit that grinder. Manual `0` is a valid marking.
+Decaid's numeric zero represents a missing setting. Save a confirmed value in `review.grind_setting`.
 
 For a bean register POST, send `source_instance`, the register's `version` as `expected_version`,
 and `active` (a registered batch ID or null). An optional `batch` object creates or replaces a

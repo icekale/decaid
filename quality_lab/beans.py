@@ -144,7 +144,8 @@ def detail(db: sqlite3.Connection, source: str, key: str) -> dict:
     return {"batch": row["lot"], "origin": origin, "name": row["bean_name"], "roaster": row["bean_roaster"],
             "age": _age(row["day"], row["roast_date"]), "linked_batch": row["linked_batch"],
             "grinder": row["mill"], "grinder_default": row["recorded_mill"] is None and row["default_grinder"] is not None,
-            "grind_setting": row["dial"], "eligible": bool(row["eligible"])}
+            "grind_setting": row["dial"], "previous_grind_settings": grinders.previous_settings(db, row),
+            "eligible": bool(row["eligible"])}
 
 
 def _summary(items: list) -> dict:

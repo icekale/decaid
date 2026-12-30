@@ -40,6 +40,26 @@ def link_new(db: sqlite3.Connection, source: str, key: str, stamp: str | None, t
         db.execute("INSERT INTO grinder_links VALUES (?, ?, ?)", (source, key, name))
 
 
+def previous_settings(db: sqlite3.Connection, shot: sqlite3.Row) -> dict[str, str]:
+    if not shot["eligible"] or shot["dial"] or not shot["shot_timestamp_utc"]:
+        return {}
+    rows = db.execute("""
+        WITH recorded AS (
+            SELECT trim(mill) AS name, trim(dial) AS value,
+                   rank() OVER (PARTITION BY trim(mill) ORDER BY shot_timestamp_utc DESC) AS recency
+            FROM lab_shots
+            WHERE source_instance = ? AND soft_deleted_at IS NULL AND shot_timestamp_utc < ?
+              AND eligible AND mill IS NOT NULL AND dial IS NOT NULL
+              AND (json_extract(review_json, '$.grind_setting') IS NOT NULL
+                   OR (setting IS NOT NULL AND (nullif(grinder, '') IS NULL OR grinder = mill)))
+        )
+        SELECT name, min(value) FROM recorded WHERE recency = 1
+        GROUP BY name HAVING min(value) = max(value)
+    """, (shot["source_instance"], shot["shot_timestamp_utc"]))
+    return {name: value for name, value in rows
+            if _valid_name(name) and 0 < len(value) <= 120 and value.isprintable()}
+
+
 def catalog(db: sqlite3.Connection, source: str) -> dict:
     default = _default_at(db, source, utc_now_iso())
     rows = db.execute("""

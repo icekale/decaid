@@ -1,4 +1,5 @@
 import { date, fmt } from './findings.js';
+import { applySetup } from './grinders.js';
 
 export const satisfaction = { unhappy: '不满意', fair: '一般', happy: '满意', excellent: '非常满意' };
 export const palate = { sour: '偏酸', bitter: '偏苦', thin: '偏薄', dry: '涩感', sweet: '甜感好', balanced: '均衡', rich: '醇厚' };
@@ -61,14 +62,19 @@ export function setupValues(suggestion, draft, batch = suggestion.coffee_batch, 
 
 export function setupButton(button, form, { session, bean }, onCopy) {
   const fields = { coffee_batch: '豆批次', grinder: '磨豆机', grind_setting: '刻度', dose_g: '粉量 g' };
-  const available = () => setupValues(session.suggestion, Object.fromEntries(new FormData(form)), session.batch, bean.grinder);
+  const available = () => {
+    const draft = Object.fromEntries(new FormData(form));
+    const previous = form.elements.grind_setting.dataset.previous;
+    if (previous && previous !== session.suggestion.grind_setting) delete draft.grind_setting;
+    return setupValues(session.suggestion, draft, session.batch, bean.grinder);
+  };
   const entries = Object.entries(available());
   button.hidden = !entries.length;
   button.textContent = '填入会话建议 · ' + entries.map(([key, value]) => fields[key] + ' ' + value).join(' · ');
   button.onclick = () => {
     const values = available();
     if (!Object.keys(values).length) return;
-    for (const [key, value] of Object.entries(values)) form.elements[key].value = value;
+    applySetup(form, values);
     button.hidden = true;
     onCopy({ token: session.setup_token, values });
   };

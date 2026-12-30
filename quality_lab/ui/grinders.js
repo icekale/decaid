@@ -1,5 +1,64 @@
 const endpoint = '/api/v1/grinder-profiles';
 
+export function setupGrinder(form, bean) {
+  const { grinder, grind_setting: dial } = form.elements;
+  const defaultLabel = form.querySelector('.grinderDefault');
+  const hint = form.querySelector('.previousDial');
+  const confirm = hint.querySelector('button');
+  const settings = bean.previous_grind_settings || {};
+  if (bean.grinder_default) {
+    if (!grinder.value) grinder.value = bean.grinder;
+    defaultLabel.textContent = ' · 默认磨豆机 ' + bean.grinder;
+  }
+  const implicitGrinder = grinder.value ? '' : bean.grinder;
+  let edited = !!dial.value;
+
+  function suggest() {
+    const name = grinder.value.trim() || implicitGrinder;
+    defaultLabel.hidden = !bean.grinder_default || name !== bean.grinder;
+    const previous = name && Object.hasOwn(settings, name) ? settings[name] : '';
+    hint.hidden = edited || !previous;
+    delete dial.dataset.previous;
+    if (edited) return;
+    dial.value = previous || '';
+    if (previous) {
+      dial.dataset.previous = previous;
+      hint.querySelector('small').textContent = name + ' 上次刻度 · ' + previous;
+      confirm.textContent = '确认本杯刻度';
+    }
+  }
+
+  grinder.oninput = suggest;
+  dial.oninput = () => {
+    edited = !!dial.value.trim();
+    delete dial.dataset.previous;
+    hint.hidden = true;
+  };
+  confirm.onclick = () => {
+    if (dial.dataset.previous) {
+      delete dial.dataset.previous;
+      confirm.textContent = '已确认 · 撤销';
+    } else {
+      suggest();
+    }
+    form.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  suggest();
+}
+
+export function omitGrinderDefaults(form, bean, draft) {
+  if (bean.grinder_default && draft.grinder === bean.grinder) delete draft.grinder;
+  if (draft.grind_setting === form.elements.grind_setting.dataset.previous) delete draft.grind_setting;
+}
+
+export function applySetup(form, values) {
+  for (const [key, value] of Object.entries(values)) {
+    const input = form.elements[key];
+    input.value = value;
+    if (key === 'grinder' || key === 'grind_setting') input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
 export function createGrinderPicker({ $, element, request, source }) {
   const dialog = $('#grinderPicker');
   const cancel = $('#grinderPicker [data-close]');

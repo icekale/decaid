@@ -1,6 +1,95 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGrinderPicker } from '../ui/grinders.js';
+import { createGrinderPicker, setupGrinder, omitGrinderDefaults, applySetup } from '../ui/grinders.js';
+
+function grinderForm(grinder = '', setting = '') {
+  const message = {}, confirm = {}, defaultLabel = {};
+  const hint = { querySelector: selector => selector === 'button' ? confirm : message };
+  function input(value) {
+    return { value, dataset: {}, dispatchEvent(event) { this.oninput(event); } };
+  }
+  const elements = { grinder: input(grinder), grind_setting: input(setting) };
+  return Object.assign(new EventTarget(), {
+    elements, hint, message, confirm, defaultLabel,
+    querySelector: selector => selector === '.grinderDefault' ? defaultLabel : hint,
+  });
+}
+
+const bean = { grinder_default: true, grinder: 'K6', previous_grind_settings: { K6: '3,50', C40: '0' } };
+
+test('a score alone keeps the previous dial separate and one tap can confirm it', () => {
+  const form = grinderForm();
+  setupGrinder(form, bean);
+  assert.equal(form.elements.grinder.value, 'K6');
+  assert.equal(form.elements.grind_setting.value, '3,50');
+  assert.equal(form.hint.hidden, false);
+  assert.match(form.message.textContent, /上次刻度.*3,50/);
+  const draft = { grinder: 'K6', grind_setting: '3,50', rating: 8 };
+  const scoreOnly = { ...draft };
+  omitGrinderDefaults(form, bean, scoreOnly);
+  assert.deepEqual(scoreOnly, { rating: 8 });
+  form.confirm.onclick();
+  omitGrinderDefaults(form, bean, draft);
+  assert.deepEqual(draft, { grind_setting: '3,50', rating: 8 });
+});
+
+test('undo and switching grinders release a confirmed setting and update the default label', () => {
+  const form = grinderForm();
+  setupGrinder(form, bean);
+  assert.match(form.defaultLabel.textContent, /默认磨豆机 K6/);
+  form.confirm.onclick();
+  assert.match(form.confirm.textContent, /撤销/);
+  form.confirm.onclick();
+  const draft = { grind_setting: '3,50' };
+  omitGrinderDefaults(form, bean, draft);
+  assert.deepEqual(draft, {});
+  form.confirm.onclick();
+  applySetup(form, { grinder: 'C40' });
+  assert.equal(form.defaultLabel.hidden, true);
+  assert.equal(form.elements.grind_setting.value, '0');
+  assert.equal(form.elements.grind_setting.dataset.previous, '0');
+  applySetup(form, { grinder: 'K6' });
+  assert.equal(form.defaultLabel.hidden, false);
+});
+
+test('a picker change swaps only untouched settings and handles unknown names and cleared values', () => {
+  const form = grinderForm();
+  setupGrinder(form, { ...bean, grinder_default: false });
+  const { grinder, grind_setting: dial } = form.elements;
+  assert.equal(dial.value, '3,50');
+  for (const [name, expected] of [['C40', '0'], ['other', ''], ['toString', ''], ['K6', '3,50']]) {
+    grinder.value = name;
+    grinder.oninput();
+    assert.equal(dial.value, expected);
+    assert.equal(form.hint.hidden, !expected);
+  }
+  dial.value = 'A';
+  dial.oninput();
+  grinder.value = 'C40';
+  grinder.oninput();
+  assert.equal(dial.value, 'A');
+  assert.equal(form.hint.hidden, true);
+  dial.value = '';
+  dial.oninput();
+  assert.equal(dial.value, '');
+});
+
+test('a saved edit or copied setup wins over suggestions, including the same dial text', () => {
+  const form = grinderForm('C40', '9');
+  setupGrinder(form, bean);
+  assert.equal(form.elements.grind_setting.value, '9');
+  assert.equal(form.hint.hidden, true);
+  form.elements.grind_setting.value = '';
+  setupGrinder(form, bean);
+  assert.equal(form.elements.grind_setting.value, '0');
+  applySetup(form, { grinder: 'K6' });
+  assert.equal(form.elements.grind_setting.value, '3,50');
+  const draft = { grinder: 'C40', grind_setting: '0' };
+  applySetup(form, draft);
+  omitGrinderDefaults(form, bean, draft);
+  assert.deepEqual(draft, { grinder: 'C40', grind_setting: '0' });
+  assert.equal(form.elements.grind_setting.value, '0');
+});
 
 function picker(request) {
   const fields = new Map();
