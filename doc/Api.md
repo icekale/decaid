@@ -1336,6 +1336,12 @@ matching on a title or guessing a stored-record identity.
 
 ### Beans
 
+Quality Lab reads the active lists from Decaid's `GET /api/v1/beans` and
+`GET /api/v1/bean-batches` even before the first shot. On the Quality Lab
+server, `GET /api/v1/beans` returns batch summaries and an `unbatched` list
+of beans without an active Decaid batch. A shot's explicit batch ID can
+supply missing details from the catalog. Recorded values and local edits take precedence.
+
 Bean, bean-batch, and grinder updates use tri-state patch semantics: omitted
 fields preserve stored values, explicit `null` clears nullable fields, and
 supplied values replace them. Explicit `null` for non-nullable fields returns
@@ -1423,7 +1429,9 @@ from normal scan results; it is never a persisted `grinderId`.
 
 ### Grinder Records
 
-Decaid stores grinder records on the host. Quality Lab serves its per-source grinder favorites and defaults
+Decaid stores grinder records on the host. Quality Lab reads `GET /api/v1/grinders` to offer active
+models and display a missing model when a shot has a matching grinder ID.
+Quality Lab serves its per-source grinder favorites and defaults
 on its own HTTP server through `GET` and `POST /api/v1/grinder-profiles`. These methods also preview
 and confirm linking historical shots with a recorded dial to the default grinder. Quality Lab review details
 include `bean.previous_grind_settings` for prefilling the last recorded dial per grinder. See the

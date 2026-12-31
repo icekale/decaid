@@ -53,9 +53,15 @@ LEFT JOIN bean_links l ON l.source_instance=s.source_instance AND l.source_shot_
     AND coalesce(trim(json_extract(s.review_json, '$.coffee_batch')), l.batch)=l.batch
 )
 SELECT e.*, coalesce(e.recorded_mill, e.default_grinder) AS mill,
-       json_extract(b.details, '$.name') AS bean_name, json_extract(b.details, '$.roaster') AS bean_roaster,
-       json_extract(b.details, '$.roast_date') AS roast_date
-FROM effective e LEFT JOIN bean_batches b ON e.source_instance=b.source_instance AND e.lot=b.batch;
+       coalesce(json_extract(b.details, '$.name'), CASE WHEN e.batch=e.lot THEN nullif(e.coffee,'') END,
+                json_extract(bean.details, '$.name')) AS bean_name,
+       coalesce(json_extract(b.details, '$.roaster'), CASE WHEN e.batch=e.lot THEN nullif(e.roaster,'') END,
+                json_extract(bean.details, '$.roaster')) AS bean_roaster,
+       coalesce(json_extract(b.details, '$.roast_date'), json_extract(lot.details, '$.roast_date')) AS roast_date
+FROM effective e LEFT JOIN bean_batches b ON e.source_instance=b.source_instance AND e.lot=b.batch
+LEFT JOIN source_catalog lot ON lot.source_instance=e.source_instance AND lot.kind='bean-batches' AND lot.id=e.lot
+LEFT JOIN source_catalog bean ON bean.source_instance=e.source_instance AND bean.kind='beans'
+    AND bean.id=json_extract(lot.details, '$.bean_id');
 """
 FIELDS = {"batch", "name", "roaster", "process", "level", "roast_date", "grinder", "grind_setting", "dose"}
 
@@ -164,6 +170,18 @@ def book(db: sqlite3.Connection, source: str) -> dict:
     selection = db.execute("SELECT * FROM bean_selection WHERE source_instance=?", (source,)).fetchone()
     records = {row["batch"]: json.loads(row["details"]) for row in db.execute(
         "SELECT * FROM bean_batches WHERE source_instance=? ORDER BY batch", (source,))}
+    unbatched = []
+    for bean, batch, details in db.execute("""
+            SELECT b.details, lot.id, lot.details FROM source_catalog b
+            LEFT JOIN source_catalog lot ON lot.source_instance=b.source_instance AND lot.kind='bean-batches'
+                AND json_extract(lot.details, '$.bean_id')=b.id
+            WHERE b.source_instance=? AND b.kind='beans' ORDER BY b.id, lot.id""", (source,)):
+        if batch is None:
+            unbatched.append(json.loads(bean))
+        elif batch not in records:
+            fields = json.loads(details)
+            del fields["bean_id"]
+            records[batch] = dict(json.loads(bean), **fields, batch=batch, decaid=True)
     groups = defaultdict(list)
     for row in db.execute("""SELECT lot,coffee,roaster,source_shot_id,shot_timestamp,profile_title,duration_seconds,
                                     rating,mill,dial,actual_dose_weight,actual_yield,review_json,golden,recipe,
@@ -197,7 +215,7 @@ def book(db: sqlite3.Connection, source: str) -> dict:
         batches.append(dict(record, **_summary(items), items=items, ages=ages, profiles=profiles, rated=len(rated),
                             best=max(rated, key=lambda item: item["rating"], default=None)))
     return {"source_instance": source, "version": selection["version"] if selection else 0,
-            "active": selection["active"] if selection else None, "batches": batches}
+            "active": selection["active"] if selection else None, "batches": batches, "unbatched": unbatched}
 
 
 def tastings(db: sqlite3.Connection, source: str) -> dict:

@@ -3302,7 +3302,10 @@ paths:
   /api/v1/beans:
     get:
       summary: List all beans
-      description: Returns all coffee beans, optionally including archived ones.
+      description: |
+        Returns all coffee beans, optionally including archived ones.
+        Quality Lab reads the active list and displays beans without an active batch
+        in the `unbatched` field of its own `/api/v1/beans` response.
       tags: [Beans]
       parameters:
         - name: includeArchived
@@ -3717,7 +3720,9 @@ paths:
   /api/v1/bean-batches:
     get:
       summary: List all bean batches
-      description: Returns batches across all beans, optionally including archived ones.
+      description: |
+        Returns batches across all beans, optionally including archived ones.
+        Quality Lab reads active batches and resolves missing shot details by batch ID.
       tags: [Beans]
       parameters:
         - name: includeArchived
@@ -3903,6 +3908,7 @@ paths:
       summary: List all grinders
       description: |
         Returns Decaid grinder records, optionally including archived ones.
+        Quality Lab reads active grinders as choices and resolves missing models by grinder ID.
         Quality Lab serves per-source favorites and defaults at `/api/v1/grinder-profiles` on the Quality Lab server.
         That service also previews and confirms historical grinder links via `history` and `link_history`.
         Its review responses include `bean.previous_grind_settings` for prefilling the dial per grinder.

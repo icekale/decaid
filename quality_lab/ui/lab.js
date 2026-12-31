@@ -2,6 +2,7 @@ import { date, fmt } from './findings.js';
 import { focusInterval, showCurve } from './chart.js';
 import { showComparison } from './stats.js';
 import { setupGrinder, omitGrinderDefaults } from './grinders.js';
+import { setupDialImport } from './catalog.js';
 import { satisfaction, nextActions, preferences, preferenceFields, matchesPrevious, previousLabel, comparisonKeys, stalePreference, staleLabel,
   tastingLabel, mergeFeedback, setupButton, discardStaleSetup } from './feedback.js';
 
@@ -312,12 +313,16 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     for (const input of beanForm.querySelectorAll('input')) {
       if (input.type !== 'checkbox') input.value = record?.[input.name] ?? '';
     }
-    fields.batch.readOnly = !!record;
+    fields.batch.readOnly = !!record?.batch;
     fields.active.checked = record ? book.active === record.batch : !book.active;
-    $('#saveBean').textContent = record ? '保存修改' : '保存档案';
+    const hint = $('#beanSource');
+    hint.hidden = !record?.decaid;
+    hint.textContent = record?.batch ? '已从 Decaid 同步。保存后优先使用本地档案。'
+      : '这款豆子还没有批次。可在皮肤中添加批次后同步，也可在此填写编号保存到本地。';
+    $('#saveBean').textContent = record?.decaid ? '保存到本地' : record?.batch ? '保存修改' : '保存档案';
     const stats = $('#beanStats');
     stats.replaceChildren();
-    if (!record) return;
+    if (!record?.batch) return;
     const heading = document.createElement('h2');
     const today = date(new Date().toISOString()).slice(0, 10);
     const currentAge = record.roast_date && (Date.parse(today) - Date.parse(record.roast_date)) / 86400000;
@@ -364,30 +369,44 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     }
   }
 
-  function renderBook(data, preferred) {
-    fillLots(data);
-    const select = $('#lotSelect');
-    select.replaceChildren(...data.batches.map(bean => new Option(bean.name + ' · ' + bean.batch, bean.batch)), new Option('新建批次', ''));
-    select.value = preferred ?? data.active ?? data.batches[0]?.batch ?? '';
-    $('#activeLot').textContent = data.active ? '当前批次 · ' + data.active : '尚未启用自动关联';
-    loadBean(data.batches.find(bean => bean.batch === select.value));
+  const lotSelect = $('#lotSelect');
+  function selectLot() {
+    const index = lotSelect.selectedIndex;
+    const template = book.unbatched?.[index - book.batches.length];
+    loadBean(template ? { ...template, decaid: true } : book.batches[index]);
   }
 
+  function renderBook(data, preferred) {
+    fillLots(data);
+    const batches = data.batches.map(bean => new Option(
+      [bean.decaid && 'Decaid', bean.name, bean.roast_date, bean.batch].filter(Boolean).join(' · '), bean.batch));
+    const templates = (data.unbatched || []).map(bean => new Option(
+      ['Decaid', bean.name, bean.roaster, '未建批次'].filter(Boolean).join(' · '), ''));
+    lotSelect.replaceChildren(...batches, ...templates, new Option('新建批次', ''));
+    if (preferred || data.active) lotSelect.value = preferred || data.active;
+    else lotSelect.selectedIndex = 0;
+    $('#activeLot').textContent = data.active ? '当前批次 · ' + data.active : '尚未启用自动关联';
+    selectLot();
+  }
+
+  function newLot(name) {
+    lotSelect.selectedIndex = lotSelect.options.length - 1;
+    loadBean(name ? { name } : undefined);
+    beanForm.elements.batch.focus();
+  }
+  const resetImport = setupDialImport($, library, 'bean', newLot);
   $('#beans').onclick = async () => {
     if (!ready()) return;
     try {
       const data = await request('/api/v1/beans');
       if (!ready()) return;
+      resetImport();
       renderBook(data);
       library.showModal();
     } catch (error) { notify(error.message); }
   };
-  $('#lotSelect').onchange = event => loadBean(book.batches.find(bean => bean.batch === event.target.value));
-  $('#addLot').onclick = () => {
-    $('#lotSelect').value = '';
-    loadBean();
-    beanForm.elements.batch.focus();
-  };
+  lotSelect.onchange = selectLot;
+  $('#addLot').onclick = () => newLot();
   beanForm.onsubmit = async event => {
     event.preventDefault();
     if (busy) return;

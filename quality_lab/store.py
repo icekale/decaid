@@ -22,9 +22,14 @@ from .profiles import display_name
 from .rules import evaluate
 from .time_utils import local_datetime, parse_iso_datetime, to_utc_iso
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS source_catalog (
+    source_instance TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, details TEXT NOT NULL,
+    PRIMARY KEY (source_instance, kind, id)
+);
+
 CREATE TABLE IF NOT EXISTS source_shots (
     source_instance TEXT NOT NULL,
     source_shot_id TEXT NOT NULL,

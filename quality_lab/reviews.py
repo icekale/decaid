@@ -35,8 +35,13 @@ BEGIN SELECT RAISE(ABORT, 'review events are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS review_events_no_delete BEFORE DELETE ON review_events
 BEGIN SELECT RAISE(ABORT, 'review events are immutable'); END;
 
-CREATE VIEW IF NOT EXISTS current_reviews AS
-SELECT s.*, i.coffee, i.roaster, i.batch, i.grinder, i.setting, i.duration_seconds,
+DROP VIEW IF EXISTS current_reviews;
+CREATE VIEW current_reviews AS
+SELECT s.*, i.coffee, i.roaster, i.batch,
+       CASE WHEN g.id IS NULL THEN i.grinder
+            WHEN nullif(trim(json_extract(r.canonical_json, '$.workflow.context.grinderModel')), '') IS NULL
+            THEN json_extract(g.details, '$.name') ELSE i.grinder END AS grinder,
+       i.setting, i.duration_seconds,
        i.consistency, i.complete, i.pressure_mae, i.flow_mae,
        coalesce(e.version, 0) AS version, e.base_revision_id, e.created_at, e.review_json,
        json_extract(e.review_json, '$.rating') AS rating,
@@ -48,6 +53,7 @@ SELECT s.*, i.coffee, i.roaster, i.batch, i.grinder, i.setting, i.duration_secon
 FROM source_shots s
 JOIN source_shot_revisions r ON r.id = s.current_revision_id
 JOIN shot_index i ON i.revision_id = r.id
+LEFT JOIN source_catalog g ON g.source_instance=s.source_instance AND g.kind='grinders' AND g.id=i.grinder
 LEFT JOIN review_events e ON e.rowid = (
     SELECT rowid FROM review_events
     WHERE source_instance = s.source_instance AND source_shot_id = s.source_shot_id

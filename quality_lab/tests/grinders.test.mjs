@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGrinderPicker, setupGrinder, omitGrinderDefaults, applySetup } from '../ui/grinders.js';
+import { dialNames } from '../ui/catalog.js';
+
+const transfer = {
+  format: 'trace-pro-dial', version: 1, source: 'trace-pro', notes: ['private'],
+  memory: {
+    people: [{ name: '人名', bag: ' 日晒 ' }, { bag: '日晒' }, { bag: 'x'.repeat(121) }, { bag: 'a\nb' }],
+    mills: [{ name: '手磨', setting: '6' }, { name: '手磨' }, { name: 'K6' }, { name: 123 }],
+  },
+};
+
+test('Trace Pro backups expose only valid, distinct bag or model names', () => {
+  assert.deepEqual(dialNames(transfer, 'bean'), ['日晒']);
+  assert.deepEqual(dialNames({ ...transfer, source: 'trace-pro-ai' }, 'grinder'), ['手磨', 'K6']);
+  assert.deepEqual(dialNames({ ...transfer, memory: null }, 'bean'), []);
+  for (const invalid of [null, { ...transfer, version: 2 }, { ...transfer, source: 'other' }, { ...transfer, format: null }]) {
+    assert.throws(() => dialNames(invalid, 'bean'));
+  }
+});
 
 function grinderForm(grinder = '', setting = '') {
   const message = {}, confirm = {}, defaultLabel = {};
@@ -138,6 +156,40 @@ test('search and manage favorites without touching the draft until selection', a
   assert.equal(input.value, '手磨 ZP6');
   assert.equal(edits, 1);
   assert.equal($('#grinderPicker').open, false);
+});
+
+test('choosing an exported grinder only fills the search until saved, late files are ignored', async t => {
+  globalThis.Option = class {
+    constructor(text, value) { Object.assign(this, { text, value }); }
+  };
+  t.after(() => { delete globalThis.Option; });
+  const writes = [];
+  const { $, open, input } = picker(async (url, options) => {
+    if (options) writes.push(JSON.parse(options.body));
+    return { ...catalog, items: [{ name: 'C40', count: 0, favorite: false, decaid: true }] };
+  });
+  await open(input);
+  assert.match($('#grinderList').children[0].children[0].children[0].textContent, /Decaid/);
+  const file = $('#grinderImport input');
+  const select = $('#grinderImport select');
+  file.files = [{ size: 200, text: async () => JSON.stringify(transfer) }];
+  await file.onchange();
+  assert.deepEqual(select.children.map(item => item.value), ['', '手磨', 'K6']);
+  assert.equal($('#grinderName').value, '');
+  select.value = '手磨';
+  select.onchange();
+  assert.equal($('#grinderName').value, '手磨');
+  assert.equal(input.value, '');
+  assert.deepEqual(writes, []);
+  let resolve;
+  file.files = [{ size: 200, text: () => new Promise(done => { resolve = done; }) }];
+  const reading = file.onchange();
+  $('#grinderPicker').close();
+  await open(input);
+  resolve(JSON.stringify(transfer));
+  await reading;
+  assert.equal(select.hidden, true);
+  assert.equal($('#grinderName').value, '');
 });
 
 test('a previous dialog response and a different source cannot populate the new picker', async () => {

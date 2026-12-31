@@ -20,6 +20,7 @@ from test_api_cli import _json
 SOURCE = "decaid-test"
 PAGE = "/api/v1/shots"
 IDS = PAGE + "/ids"
+CATALOGS = ["/api/v1/beans", "/api/v1/bean-batches", "/api/v1/grinders"]
 
 
 def paths(server):
@@ -39,17 +40,17 @@ def test_idle_poll_burst_and_restart_only_fetch_missing_details(db, fake_decaid)
     writes = db.total_changes
     assert worker.poll(db)["processed"] == 0
     assert worker.poll(db)["not_modified"]
-    assert paths(fake_decaid) == [PAGE, IDS, PAGE]
+    assert paths(fake_decaid) == [PAGE, IDS, *CATALOGS, PAGE]
     assert fake_decaid.validators[0] is None and fake_decaid.validators[1]
     assert db.total_changes == writes
     fake_decaid.requests.clear()
     for i in range(7):
         fake_decaid.shots[str(i)] = make_shot(str(i), timestamp=f"2026-02-0{i+1}T12:00:00Z")
     assert worker.poll(db)["created"] == 7
-    assert paths(fake_decaid) == [PAGE, IDS] + [PAGE + f"/{i}" for i in range(7)]
+    assert paths(fake_decaid) == [PAGE, IDS] + [PAGE + f"/{i}" for i in range(7)] + CATALOGS
     fake_decaid.requests.clear()
     assert IncrementalSync(client(fake_decaid), SOURCE).poll(db)["processed"] == 0
-    assert paths(fake_decaid) == [PAGE, IDS]
+    assert paths(fake_decaid) == [PAGE, IDS, *CATALOGS]
     assert store.get_sync_state(db, SOURCE) == previous
     assert all(request["method"] == "GET" for request in fake_decaid.requests)
 
@@ -65,7 +66,7 @@ def test_recent_annotation_revision_keeps_review(db, fake_decaid):
     fake_decaid.requests.clear()
     summary = worker.poll(db)
     assert summary["updated"] == summary["feature_reused"] == 1
-    assert paths(fake_decaid) == [PAGE, IDS, PAGE + "/a"]
+    assert paths(fake_decaid) == [PAGE, IDS, PAGE + "/a", *CATALOGS]
     assert reviews.current(db, SOURCE, "a")["review"]["rating"] == 8
     assert worker.poll(db)["processed"] == 0
 
@@ -79,7 +80,7 @@ def test_periodic_id_check_recovers_equal_count_backfill_without_deletions(db, f
     assert worker.poll(db)["not_modified"]
     monkeypatch.setattr(worker, "next_id_check", 0)
     assert worker.poll(db)["created"] == 1
-    assert paths(fake_decaid)[-2:] == [IDS, PAGE + "/old%2Fimport"]
+    assert paths(fake_decaid)[-5:] == [IDS, PAGE + "/old%2Fimport", *CATALOGS]
     assert store.get_shot_row(db, SOURCE, "5")["soft_deleted_at"] is None
     assert perform_sync(db, client(fake_decaid), SOURCE)["soft_deleted"] == 1
     fake_decaid.shots["5"] = make_shot("5")
@@ -93,14 +94,14 @@ def test_partial_batch_and_outage_retry_without_new_etag(db, fake_decaid):
     assert worker.poll(db)["status"] == "partial"
     fake_decaid.requests.clear()
     assert worker.poll(db)["created"] == 1
-    assert paths(fake_decaid) == [PAGE, IDS, PAGE + "/b"]
+    assert paths(fake_decaid) == [PAGE, IDS, PAGE + "/b", *CATALOGS]
     fake_decaid.recent_override = (503, b'{}')
     with pytest.raises(DecaidClientError):
         worker.poll(db)
     fake_decaid.recent_override = None
     fake_decaid.requests.clear()
     assert worker.poll(db)["processed"] == 0
-    assert paths(fake_decaid) == [PAGE, IDS]
+    assert paths(fake_decaid) == [PAGE, IDS, *CATALOGS]
     assert fake_decaid.validators[-1] is None
 
 
@@ -161,6 +162,7 @@ def test_incremental_uses_sync_lock_and_protects_held_history(db, db_path, fake_
             worker.poll(db)
         assert not fake_decaid.requests
     worker.poll(db)
+    assert paths(fake_decaid) == [PAGE, IDS]
     assert store.get_shot_row(db, SOURCE, "a")["soft_deleted_at"] is None
     assert store.get_sync_state(db, SOURCE)["summary"]["deletion_token"] == held["deletion_token"]
     fake_decaid.shots["b"] = make_shot("b")

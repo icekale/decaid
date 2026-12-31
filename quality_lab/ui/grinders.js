@@ -1,3 +1,5 @@
+import { setupDialImport } from './catalog.js';
+
 const endpoint = '/api/v1/grinder-profiles';
 
 export function setupGrinder(form, bean) {
@@ -71,6 +73,10 @@ export function createGrinderPicker({ $, element, request, source, onLinked }) {
   const history = $('#grinderHistory');
   let target, origin, items, defaultName;
   let generation = 0;
+  const resetImport = setupDialImport($, dialog, 'grinder', name => {
+    search.value = name;
+    draw();
+  });
 
   function choose(name) {
     if (target.value !== name) {
@@ -98,6 +104,7 @@ export function createGrinderPicker({ $, element, request, source, onLinked }) {
       const details = [];
       if (active) details.push('默认');
       else if (item.favorite) details.push('常用');
+      if (item.decaid) details.push('Decaid');
       if (item.count) details.push('萃取 ' + item.count + ' 杯');
       if (!details.length) details.push(item.draft ? '当前填写' : '豆档案');
       pick.append(element('small', details.join(' · ')));
@@ -117,7 +124,7 @@ export function createGrinderPicker({ $, element, request, source, onLinked }) {
 
   async function update(change, select = false, message = '') {
     const token = ++generation;
-    form.inert = list.inert = history.inert = true;
+    form.inert = list.inert = history.inert = $('#grinderImport').inert = true;
     cancel.disabled = !!change;
     status.textContent = change ? '正在保存…' : '正在读取档案…';
     try {
@@ -161,7 +168,7 @@ export function createGrinderPicker({ $, element, request, source, onLinked }) {
         : error instanceof TypeError ? '连接中断，请重试。' : error.message;
     } finally {
       if (token === generation) {
-        form.inert = list.inert = history.inert = !items;
+        form.inert = list.inert = history.inert = $('#grinderImport').inert = !items;
         cancel.disabled = false;
       }
     }
@@ -179,6 +186,7 @@ export function createGrinderPicker({ $, element, request, source, onLinked }) {
   };
 
   return input => {
+    resetImport();
     target = input;
     origin = source();
     items = null;

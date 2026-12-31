@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from tempfile import TemporaryFile
 from typing import Any, Callable, Iterator, Sequence, TextIO
 
-from . import beans, grinders, notify
+from . import beans, catalog, grinders, notify
 from .canonical import (
     SourceDataError,
     canonical_json,
@@ -94,7 +94,10 @@ def perform_sync(
     destinations: Sequence[notify.Destination] = (),
 ) -> dict[str, Any]:
     with sync_lock(connection):
-        return _sync(connection, client, source_instance, now_factory, confirm_deletions, destinations)
+        summary = _sync(connection, client, source_instance, now_factory, confirm_deletions, destinations)
+        if summary["status"] == "ok":
+            catalog.refresh(connection, client, source_instance)
+        return summary
 
 
 def _sync(connection: sqlite3.Connection, client: DecaidClient, source_instance: str,

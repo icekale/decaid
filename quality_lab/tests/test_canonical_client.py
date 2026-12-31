@@ -97,7 +97,7 @@ def test_client_only_sends_get_with_optional_bearer(fake_decaid):
 
 def test_client_has_no_write_methods():
     public = {name for name in dir(DecaidClient) if not name.startswith("_")}
-    assert public == {"get_shot_ids", "get_shot", "get_recent_shots"}
+    assert public == {"get_shot_ids", "get_shot", "get_recent_shots", "get_catalog"}
 
 
 def test_client_retries_transient_errors(fake_decaid):

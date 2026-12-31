@@ -79,20 +79,28 @@ def _history(db: sqlite3.Connection, source: str, name: str) -> tuple[list[str],
 def catalog(db: sqlite3.Connection, source: str) -> dict:
     default = _default_at(db, source, utc_now_iso())
     rows = db.execute("""
-        WITH names(name, uses, favorite) AS (
-            SELECT name, 0, 1 FROM grinder_profiles WHERE source_instance = :source
+        WITH names(name, uses, favorite, decaid) AS (
+            SELECT name, 0, 1, 0 FROM grinder_profiles WHERE source_instance = :source
             UNION ALL
-            SELECT json_extract(details, '$.grinder'), 0, 0 FROM bean_batches WHERE source_instance = :source
+            SELECT json_extract(details, '$.name'), 0, 0, 1 FROM source_catalog
+            WHERE source_instance = :source AND kind = 'grinders'
             UNION ALL
-            SELECT trim(CASE WHEN state = 'stale' THEN grinder ELSE mill END), 1, 0
+            SELECT json_extract(details, '$.grinder'), 0, 0, 0 FROM bean_batches WHERE source_instance = :source
+            UNION ALL
+            SELECT trim(CASE WHEN state = 'stale' THEN grinder ELSE mill END), 1, 0, 0
             FROM lab_shots WHERE source_instance = :source AND soft_deleted_at IS NULL
         )
-        SELECT name, sum(uses) AS shots, max(favorite) AS saved FROM names
+        SELECT name, sum(uses) AS shots, max(favorite) AS saved, max(decaid) FROM names
         WHERE name IS NOT NULL GROUP BY name
         ORDER BY name IS :chosen DESC, saved DESC, shots DESC, name COLLATE NOCASE, name
     """, {"source": source, "chosen": default})
-    items = [{"name": name, "count": count, "favorite": bool(saved)}
-             for name, count, saved in rows if _valid_name(name)]
+    items = []
+    for name, count, saved, decaid in rows:
+        if _valid_name(name):
+            item = {"name": name, "count": count, "favorite": bool(saved)}
+            if decaid:
+                item["decaid"] = True
+            items.append(item)
     result = {"source_instance": source, "default": default, "items": items}
     if default:
         keys, token = _history(db, source, default)
