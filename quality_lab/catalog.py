@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from datetime import datetime
 
 from .canonical import SourceDataError, canonical_json
-from .client import CATALOGS, DecaidClient, DecaidClientError
+from .client import CATALOGS, DecaidClient, DecaidClientError, DecaidNotFoundError
 
 
 def _text(value: object) -> str:
@@ -45,14 +46,48 @@ def _entries(kind: str, items: list[dict]) -> dict[str, str]:
     return entries
 
 
-def refresh(db: sqlite3.Connection, client: DecaidClient, source: str) -> bool:
-    changes = {}
-    for kind in CATALOGS:
+class DialCatalog:
+    def __init__(self):
+        self.etag: str | None = None
+        self.entries: dict[str, dict[str, str]] = {}
+
+    def read(self, client: DecaidClient) -> dict[str, dict[str, str]]:
+        snapshots, validator = client.get_dial_catalog(self.etag)
+        if snapshots is None:
+            return self.entries
+        entries: dict[str, dict[str, str]] = {"dial-beans": {}, "dial-grinders": {}}
+        for key, snapshot in snapshots.items():
+            if not re.fullmatch(r"[0-9a-f]{32}", key) or not isinstance(snapshot, dict):
+                raise SourceDataError("invalid Trace Pro snapshot")
+            for field, kind in (("bags", "dial-beans"), ("grinders", "dial-grinders")):
+                values = snapshot.get(field)
+                if not isinstance(values, list):
+                    raise SourceDataError("invalid Trace Pro list")
+                for value in values:
+                    name = _text(value)
+                    entries[kind][name] = canonical_json({"name": name})
+        self.etag = validator
+        self.entries = entries
+        return entries
+
+
+def refresh(db: sqlite3.Connection, client: DecaidClient, source: str, *,
+            profiles: bool = True, dial: DialCatalog | None = None) -> bool:
+    lists = {}
+    for kind in CATALOGS if profiles else ():
         try:
-            entries = _entries(kind, client.get_catalog(kind))
+            lists[kind] = _entries(kind, client.get_catalog(kind))
         except (DecaidClientError, ValueError, OverflowError) as exc:
             logging.warning("Keeping previous Decaid %s list (%s)", kind, type(exc).__name__)
-            continue
+    try:
+        lists.update((dial or DialCatalog()).read(client))
+    except DecaidNotFoundError:
+        pass
+    except (DecaidClientError, ValueError) as exc:
+        if profiles:
+            logging.warning("Keeping previous Trace Pro lists (%s)", type(exc).__name__)
+    changes = {}
+    for kind, entries in lists.items():
         previous = dict(db.execute("SELECT id, details FROM source_catalog WHERE source_instance=? AND kind=?",
                                    (source, kind)))
         if entries != previous:

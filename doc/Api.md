@@ -1682,6 +1682,8 @@ single-owner: no other reader may hold the port while Decaid owns it.
 
 `GET /api/v1/store/:namespace?full=1` returns the entire namespace as a `{key: value}` map in one request instead of one GET per key. It sends an `ETag`, so a repeat request with `If-None-Match` returns `304 Not Modified` when nothing changed — cheap to poll. Without the flag the endpoint returns just the array of keys.
 
+Trace Pro uses the ordinary `trace-pro-quality-lab-v1` namespace for optional sharing with Quality Lab. Each participating browser owns one random 32-character lowercase hexadecimal key. Its value is a snapshot such as `{"bags":["Sidamo"],"grinders":["K6"]}`. The skin replaces the snapshot on edits and deletes its own key on opt-out. Quality Lab reads the namespace with `?full=1` and a separate ETag.
+
 Every `/api/v1/store` route shares plugin storage's coordinator (`host.storage` uses the plugin id as its namespace; namespaces are matched by the Hive box they open, so case-insensitively, and `default` is the same namespace as `kvStore`). A write runs after earlier writes to the same key, including plugin writes. When a request cannot run, nothing is read or written and the response is `{"error": <code>, "message": <fixed text>}`:
 
 | Status | `error` | Meaning |

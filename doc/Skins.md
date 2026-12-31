@@ -2062,6 +2062,12 @@ curl -X POST http://localhost:8080/api/v1/settings \
 
 Decaid provides a simple key-value store for client applications to persist data.
 
+Trace Pro's optional **Settings → AI dial-in assistant → Sync automatically to Quality Lab**
+shares bag names and grinder models through the `trace-pro-quality-lab-v1` namespace.
+The setting is local to the browser that holds the dial-in memory. Clients with store access
+can read the names. Turning sharing off removes that browser's key when it next reaches Decaid.
+See [Quality Lab](../quality_lab/README.md#automatic-incremental-sync) for polling and setup.
+
 #### List Keys in Namespace
 ```http
 GET /api/v1/store/{namespace}
