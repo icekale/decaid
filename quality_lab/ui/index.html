@@ -439,6 +439,13 @@
   <dialog id="grinderPicker" class="labDialog" aria-labelledby="grinderTitle">
     <div class="bar"><h2 id="grinderTitle">磨豆机档案</h2><button data-close>关闭</button></div>
     <p>新萃取缺少机型时自动带入默认磨豆机。点击机型名称可填入当前表单。</p>
+    <details id="grinderImport" class="dialImport">
+      <summary>从 Trace Pro 调豆备份选机型</summary>
+      <p>在「AI 调豆助手 → 备份与导入」导出调豆数据。文件仅在浏览器内读取。</p>
+      <input type="file" accept=".json,application/json" aria-label="选择调豆备份读取机型">
+      <select aria-label="选择备份中的机型" hidden></select>
+      <small role="status"></small>
+    </details>
     <form id="grinderForm">
       <div class="bar">
         <input type="search" id="grinderName" maxlength="120" aria-label="搜索或输入磨豆机名称" placeholder="搜索或输入新机型" autocomplete="off">
@@ -492,6 +499,14 @@
     <div class="bar"><h2 id="libraryTitle">咖啡豆档案</h2><button data-close>关闭</button></div>
     <p id="activeLot"></p>
     <div class="bar"><select id="lotSelect" aria-label="选择咖啡豆批次"></select><button id="addLot">新建批次</button></div>
+    <details id="beanImport" class="dialImport">
+      <summary>从 Trace Pro 调豆备份选豆袋名</summary>
+      <p>在「AI 调豆助手 → 备份与导入」导出调豆数据。选择豆袋名会新建批次草稿，文件仅在浏览器内读取。</p>
+      <input type="file" accept=".json,application/json" aria-label="选择调豆备份读取豆袋名">
+      <select aria-label="选择备份中的豆袋名" hidden></select>
+      <small role="status"></small>
+    </details>
+    <p id="beanSource" hidden></p>
     <form id="beanForm">
       <div class="beanGrid">
         <label>批次名称或编号<input name="batch" required maxlength="120" placeholder="每包豆子用独立编号"></label>

@@ -100,16 +100,21 @@ def test_discovery_mode_server_reports_result_without_token(tmp_path, monkeypatc
         server.server_close()
 
 
-def test_server_restores_unique_discovered_source_id(tmp_path):
+@pytest.mark.parametrize("catalog_only", [False, True])
+def test_server_restores_unique_discovered_source_id(tmp_path, catalog_only):
     from quality_lab import store
 
     db_path = tmp_path / "lab.sqlite3"
     connection = store.connect(db_path)
     store.init_db(connection)
-    connection.execute(
-        "INSERT INTO source_shots(source_instance, source_shot_id, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)",
-        ("decaid-local-abc123", "shot", "now", "now"),
-    )
+    if catalog_only:
+        connection.execute("INSERT INTO source_catalog VALUES (?, ?, ?, ?)",
+                           ("decaid-local-abc123", "beans", "b", '{"name":"test"}'))
+    else:
+        connection.execute(
+            "INSERT INTO source_shots(source_instance, source_shot_id, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)",
+            ("decaid-local-abc123", "shot", "now", "now"),
+        )
     connection.close()
     config = load_config(environ={
         "QUALITY_LAB_DB": str(db_path),

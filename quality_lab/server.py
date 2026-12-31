@@ -56,6 +56,7 @@ ASSETS = {
     "/ui/coach.js": ("coach.js", "text/javascript"),
     "/ui/lab.js": ("lab.js", "text/javascript"),
     "/ui/grinders.js": ("grinders.js", "text/javascript"),
+    "/ui/catalog.js": ("catalog.js", "text/javascript"),
     "/ui/overview.js": ("overview.js", "text/javascript"),
     "/ui/workspace.js": ("workspace.js", "text/javascript"),
     "/ui/sessions.js": ("sessions.js", "text/javascript"),
@@ -98,7 +99,8 @@ def _restore_source_id(config: Config) -> str:
     try:
         with closing(connect(config.db_path, config.timezone)) as connection:
             rows = connection.execute(
-                "SELECT DISTINCT source_instance FROM source_shots ORDER BY source_instance"
+                "SELECT source_instance FROM source_shots "
+                "UNION SELECT source_instance FROM source_catalog ORDER BY source_instance"
             ).fetchall()
     except sqlite3.Error:
         return config.source_id
@@ -923,7 +925,7 @@ class QualityLabHTTPServer(ThreadingHTTPServer):
         }
         if self.incremental_status and self.incremental_status.get("source_instance") == source:
             status["changed_at"] = self.incremental_status.get("changed_at")
-        if result.get("revision_created") or result.get("updated") or result.get("restored"):
+        if any(result.get(key) for key in ("revision_created", "updated", "restored", "catalog_changed")):
             status["changed_at"] = checked
         self.incremental_status = status
 

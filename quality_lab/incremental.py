@@ -6,7 +6,7 @@ import time
 from tempfile import TemporaryFile
 from typing import Any, Sequence
 
-from . import notify
+from . import catalog, notify
 from .client import DecaidClient, DecaidClientError
 from .sync import reconcile, sync_lock
 from .time_utils import utc_now_iso
@@ -35,6 +35,8 @@ class IncrementalSync:
                     with TemporaryFile(mode="w+", encoding="utf-8") as staged, db:
                         summary = reconcile(db, self.client, self.source, pending, started_at,
                                             utc_now_iso, staged, incremental=True, destinations=self.destinations)
+                if pending is not None and summary["status"] == "ok":
+                    summary["catalog_changed"] = catalog.refresh(db, self.client, self.source)
                 self.next_id_check = time.monotonic() + ID_CHECK_SECONDS
             if summary["status"] == "ok":
                 self.etag = validator
@@ -43,7 +45,7 @@ class IncrementalSync:
             summary["not_modified"] = recent is None
             return summary
 
-    def _pending(self, db: sqlite3.Connection, recent: list[dict]) -> list[str]:
+    def _pending(self, db: sqlite3.Connection, recent: list[dict]) -> list[str] | None:
         listed = set(self.client.get_shot_ids())
         rows = db.execute(
             "SELECT source_shot_id FROM source_shots WHERE source_instance = ? AND soft_deleted_at IS NULL",
@@ -72,4 +74,6 @@ class IncrementalSync:
             stored.pop("measurements", None)
             if stored != item:
                 pending.add(shot_id)
+        if active and not listed:
+            return None
         return sorted(pending)

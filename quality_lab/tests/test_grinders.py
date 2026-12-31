@@ -27,7 +27,7 @@ def test_v8_upgrade_preserves_and_reuses_grinders(db_path, fake_decaid):
     with closing(store.connect(db_path)) as db:
         store.init_db(db)
         store.init_db(db)
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 10 == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
         assert not db.execute('SELECT * FROM grinder_profiles').fetchall()
         assert reviews.events(db, SOURCE, '1') == before
@@ -195,7 +195,7 @@ def test_v9_upgrade_keeps_favorites_and_existing_shots_without_a_default(db_path
         assert beans.detail(db, SOURCE, '1')['grinder'] is None
         assert reviews.events(db, SOURCE, '1') == original
         assert beans.detail(db, SOURCE, '2')['grinder'] == 'K6'
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 10
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
 
 

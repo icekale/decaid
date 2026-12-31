@@ -15,6 +15,7 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_BACKOFF_SECONDS = 0.25
 DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+CATALOGS = ("beans", "bean-batches", "grinders")
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 _RETRYABLE_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, OSError)
 
@@ -102,6 +103,15 @@ class DecaidClient:
                 raise DecaidClientError("Decaid shot id response contains an invalid id")
             ids.append(entry)
         return ids
+
+    def get_catalog(self, kind: str) -> list[dict]:
+        if kind not in CATALOGS:
+            raise ValueError("unknown Decaid catalog")
+        body, _ = self._get_once("/api/v1/" + kind)
+        items = strict_json_loads(body)
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise DecaidClientError("invalid Decaid catalog")
+        return items
 
     def get_recent_shots(self, etag: str | None) -> tuple[list[dict] | None, str | None]:
         path = "/api/v1/shots?limit=5"

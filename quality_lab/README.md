@@ -1,4 +1,4 @@
-# Decaid Quality Lab (0.24.4)
+# Decaid Quality Lab (0.25.0)
 
 Quality Lab 是可独立部署的中文萃取工作台。它从 Decaid 只读同步历史数据，用压力、流量、
 温度和重量曲线对比每一杯。你可以记录口感、管理咖啡豆和磨豆机、追踪调参结果，也可以按需启用云端 AI。
@@ -369,6 +369,16 @@ and evidence across at least two of timing, hydraulics, temperature and weighing
 sensor observations can appear during baseline collection. Maintenance, interrupted shots,
 incomplete measurements, invalid time series, stale, excluded and flagged reviews are skipped.
 
+在 Trace Pro 的「我的咖啡豆」建档后，Quality Lab 的「豆档案」会列出已有批次和「未建批次」的豆子。
+在「我的咖啡豆 → 磨豆机与刻度」添加的机型会出现在「磨豆机 → 选档案」中。要把这些信息记入下一杯，
+在皮肤中选豆、添加并选用批次，选磨豆机、填刻度，点「带入下一杯草稿」，回首页「应用配方 → 确认应用」。
+历史记录带有批次或磨豆机编号时，Quality Lab 可以按编号补齐缺失信息。手动保存的本地档案优先。
+
+Trace Pro 的「AI 调豆助手」把调豆记忆存在皮肤本机。可从「设置 → AI 调豆助手 → 备份与导入 → 导出调豆数据」
+导出 JSON，在 Quality Lab 的「豆档案」或「磨豆机档案」中展开「从 Trace Pro 调豆备份选…」，选择文件和名称。
+浏览器在本地读取最多 16 MiB 的 v1 备份。选豆袋名后填写批次编号并保存，选机型后点「保存并选用」。
+导入仅使用所选名称，刻度需另行确认。
+
 **豆档案** registers one ID per bag. **设为当前批次** links newly imported eligible shots
 extracted since activation when the source records an offset timestamp and leaves both
 coffee name and batch empty. Local batch edits take priority over imported batch IDs and
@@ -565,6 +575,13 @@ An empty database imports all IDs on the first pass. A failed or partial pass re
 page. Discovery retries after a minute when a device is unavailable. Each discovered address has
 its own history. The worker pauses if a nonempty listing has no IDs in common with active history.
 
+When a full sync succeeds or the incremental worker checks IDs at startup, on recent changes
+or at the five-minute interval, Quality Lab also reads the active beans, batches and grinders.
+Each source keeps its own last successful copy of each list, including during outages and on
+older Decaid versions with missing endpoints. A successful empty list clears that cached list.
+New entries are available before the first shot. Choosing a default or linking past shots
+requires a separate selection in Quality Lab.
+
 Check `/health` for `incremental_sync.status`, `checked_at`, `processed` and `changed_at`. This status
 covers the running worker. The persisted `last_sync` describes the last full reconciliation.
 A visible tab checks for published changes every five seconds and defers reloads while a review
@@ -581,8 +598,8 @@ removals. Full sync and incremental sync share one lock. Only full sync can mark
 | GET | `/api/v1/diagnostics` | History counts and timestamped findings, attention first |
 | GET | `/api/v1/tastings` | Eligible shots awaiting satisfaction or a rating, newest first |
 | GET | `/api/v1/learning` | Per-profile rating gate progress for the next shot and the reference shot, tuning conditions and data gaps |
-| GET | `/api/v1/beans` | Active batch, register version, summaries and member shots |
-| GET, POST | `/api/v1/grinder-profiles` | List grinders, update favorites or defaults, preview or confirm historical links for this source |
+| GET | `/api/v1/beans` | Active batch, register version, summaries, member shots and `unbatched` bean templates. Decaid batches carry `decaid: true`. |
+| GET, POST | `/api/v1/grinder-profiles` | List grinders including Decaid models (`decaid: true`), update favorites or defaults, preview or confirm historical links for this source |
 | GET | `/api/v1/overview` | Active shot summaries, source, local day, diagnostics, proposed groups, sessions and active bean |
 | GET | `/api/v1/ai/settings` | Current source, version, provider address, configuration status, model, options and daily usage |
 | POST | `/api/v1/ai/settings` | Save the source's provider, consent, model and limits and return the updated settings |
@@ -644,19 +661,18 @@ invalid provider replies return 502.
 
 Access through a loopback Host over HTTP. Browser writes must be same-origin. Keep the port
 bound to loopback. Source credentials are supplied to the Python client through its environment.
-The first launch upgrades v1–v9 to schema v10 and indexes existing revisions in one transaction.
-Schema v10 adds grinder selection history and per-shot links. Existing shots retain their
-recorded grinders and every source starts with the default unset. The upgrade
+The first launch upgrades v1–v10 to schema v11. The `source_catalog` table caches the fields
+used for active Decaid beans, batches and grinders, keyed by source, list and ID.
+The upgrade retains grinder defaults, selection history and per-shot links. It also
 preserves AI consent, daily usage, reports, queued work, reviews, session settings, batch
 selections and notification baselines. Older sources receive a baseline at upgrade.
 Review responses now include `diagnostics`, `bean` and `golden_match`.
 
 Back up SQLite, the matching `.ai-keys` directory and the Compose configuration before upgrading.
-Versions 0.22.0 through 0.24.4 share schema v10. The 0.21.0 image can open databases up to schema
-v9. To roll back to 0.21.0, stop Quality Lab,
-move the v10 database, its WAL and SHM files and the matching `.ai-keys` directory aside, then
-restore the complete pre-upgrade backup and start the 0.21.0 image. The restored database
-reflects the time of the backup. Keep any later annotations with the v10 copy.
+Versions 0.22.0 through 0.24.4 support up to schema v10. To roll back to 0.24.4, stop Quality Lab,
+move the v11 database, its WAL and SHM files and the matching `.ai-keys` directory aside, then
+restore the complete pre-upgrade backup and start the 0.24.4 image. The restored database
+reflects the time of the backup. Keep any later annotations with the v11 copy.
 
 Both grinder profile methods return `source_instance`, `default` (name or null) and `items` ordered by
 default first, favorite status, shot count and name. Each item has `name`, `count` and `favorite`. POST
@@ -789,8 +805,8 @@ receipts are local to the database. The shot export includes current review fiel
    history and success time. A SQLite sidecar lock serializes CLI, manual HTTP and periodic syncs.
    Each sync stages the downloaded canonical records in a temporary file. Local reviews can be
    saved during network requests. Publishing the staged batch holds the main database write lock.
-2. Fetch each distinct ID with `GET /api/v1/shots/{id}`. Every run costs one listing plus one
-   request per shot before retries. Decaid's list endpoint omits measurements. The client rejects
+2. Fetch each distinct ID with `GET /api/v1/shots/{id}`. A successful run costs one listing, one
+   request per shot and three catalog requests before retries. Decaid's list endpoint omits measurements. The client rejects
    redirects, malformed JSON, duplicate keys, non-finite numbers and responses over 32 MiB.
 3. Compare SHA-256 hashes of compact, sorted-key UTF-8 JSON. `source_shots` points to an immutable
    `source_shot_revisions` row per distinct snapshot and source. A reversion reuses its original
@@ -802,6 +818,8 @@ receipts are local to the database. The shot export includes current review fiel
 5. Soft-delete absent IDs and shots returning 404. Restore them on a later successful fetch.
    Other per-shot failures roll back only that shot. Commit the reconciliation and `sync_state`
    together. An interrupted transaction leaves the previous committed snapshot available.
+6. After a successful reconciliation, fetch `/api/v1/beans`, `/api/v1/bean-batches` and
+   `/api/v1/grinders` with GET. Publish changed lists together, retaining each failed list's last good copy.
 
 If over half of the previously active records disappear, including an empty ID listing, the
 service holds the entire batch and reports `partial` with `held_deletions`. A single listed shot

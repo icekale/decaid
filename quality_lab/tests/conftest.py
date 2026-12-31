@@ -20,6 +20,8 @@ from quality_lab import store  # noqa: E402
 class FakeDecaidServer:
     def __init__(self) -> None:
         self.shots: dict[str, object] = {}
+        self.catalogs = {"beans": [], "bean-batches": [], "grinders": []}
+        self.catalog_errors: dict[str, int] = {}
         self.ids: list[str] | None = None
         self.list_override: object = None
         self.shot_overrides: dict[str, object] = {}
@@ -58,6 +60,10 @@ class FakeDecaidServer:
 
             def do_GET(self) -> None:
                 parsed = self._record("GET")
+                kind = parsed.path.removeprefix("/api/v1/")
+                if kind in outer.catalogs:
+                    self._send(outer.catalog_errors.get(kind, 200), json.dumps(outer.catalogs[kind]).encode())
+                    return
                 if parsed.path == "/api/v1/shots":
                     validator = self.headers.get("If-None-Match")
                     outer.validators.append(validator)
