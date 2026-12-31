@@ -20,6 +20,8 @@ class IncrementalSync:
         self.source = source
         self.destinations = tuple(destinations)
         self.etag: str | None = None
+        self.dial_catalog = catalog.DialCatalog()
+        self.catalog_ready = False
         self.next_id_check = 0.0
 
     def poll(self, db: sqlite3.Connection) -> dict[str, Any]:
@@ -29,16 +31,19 @@ class IncrementalSync:
             self.etag = None
             recent, validator = self.client.get_recent_shots(previous)
             summary: dict[str, Any] = {"status": "ok", "processed": 0}
-            if recent is not None or time.monotonic() >= self.next_id_check:
+            check_ids = recent is not None or time.monotonic() >= self.next_id_check
+            if check_ids:
                 pending = self._pending(db, recent or [])
+                self.catalog_ready = pending is not None
                 if pending:
                     with TemporaryFile(mode="w+", encoding="utf-8") as staged, db:
                         summary = reconcile(db, self.client, self.source, pending, started_at,
                                             utc_now_iso, staged, incremental=True, destinations=self.destinations)
-                if pending is not None and summary["status"] == "ok":
-                    summary["catalog_changed"] = catalog.refresh(db, self.client, self.source)
                 self.next_id_check = time.monotonic() + ID_CHECK_SECONDS
             if summary["status"] == "ok":
+                if self.catalog_ready:
+                    summary["catalog_changed"] = catalog.refresh(db, self.client, self.source,
+                                                                 profiles=check_ids, dial=self.dial_catalog)
                 self.etag = validator
                 if not notify.has_baseline(db, self.source):
                     notify.establish_baseline(db, self.source, started_at)

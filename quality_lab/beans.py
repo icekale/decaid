@@ -198,6 +198,12 @@ def book(db: sqlite3.Connection, source: str) -> dict:
                             "grind_setting": row["dial"], "golden": bool(row["golden"]),
                             "dose": review.get("dose_g", row["actual_dose_weight"]),
                             "yield_g": review.get("yield_g", row["actual_yield"])})
+    known = {record["name"] for record in records.values()}
+    known.update(bean["name"] for bean in unbatched)
+    for (name,) in db.execute("""SELECT id FROM source_catalog WHERE source_instance=?
+                                AND kind='dial-beans' ORDER BY id""", (source,)):
+        if name not in known:
+            unbatched.append({"name": name, "dial": True})
     batches = []
     for lot, record in records.items():
         items = groups[lot]

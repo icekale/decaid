@@ -105,6 +105,7 @@ export function createGrinderPicker({ $, element, request, source, onLinked }) {
       if (active) details.push('默认');
       else if (item.favorite) details.push('常用');
       if (item.decaid) details.push('Decaid');
+      if (item.dial) details.push('AI 调豆助手');
       if (item.count) details.push('萃取 ' + item.count + ' 杯');
       if (!details.length) details.push(item.draft ? '当前填写' : '豆档案');
       pick.append(element('small', details.join(' · ')));

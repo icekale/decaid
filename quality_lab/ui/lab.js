@@ -316,10 +316,11 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     fields.batch.readOnly = !!record?.batch;
     fields.active.checked = record ? book.active === record.batch : !book.active;
     const hint = $('#beanSource');
-    hint.hidden = !record?.decaid;
-    hint.textContent = record?.batch ? '已从 Decaid 同步。保存后优先使用本地档案。'
+    hint.hidden = !record?.decaid && !record?.dial;
+    hint.textContent = record?.dial ? '豆袋名来自 AI 调豆助手。填写批次编号后可保存到本地。'
+      : record?.batch ? '已从 Decaid 同步。保存后优先使用本地档案。'
       : '这款豆子还没有批次。可在皮肤中添加批次后同步，也可在此填写编号保存到本地。';
-    $('#saveBean').textContent = record?.decaid ? '保存到本地' : record?.batch ? '保存修改' : '保存档案';
+    $('#saveBean').textContent = (record?.decaid || record?.dial) ? '保存到本地' : record?.batch ? '保存修改' : '保存档案';
     const stats = $('#beanStats');
     stats.replaceChildren();
     if (!record?.batch) return;
@@ -373,7 +374,7 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
   function selectLot() {
     const index = lotSelect.selectedIndex;
     const template = book.unbatched?.[index - book.batches.length];
-    loadBean(template ? { ...template, decaid: true } : book.batches[index]);
+    loadBean(template ? { ...template, decaid: !template.dial } : book.batches[index]);
   }
 
   function renderBook(data, preferred) {
@@ -381,7 +382,7 @@ export function createLab({ request, reviewUrl, writeReview, selectShot, refresh
     const batches = data.batches.map(bean => new Option(
       [bean.decaid && 'Decaid', bean.name, bean.roast_date, bean.batch].filter(Boolean).join(' · '), bean.batch));
     const templates = (data.unbatched || []).map(bean => new Option(
-      ['Decaid', bean.name, bean.roaster, '未建批次'].filter(Boolean).join(' · '), ''));
+      [bean.dial ? 'AI 调豆助手' : 'Decaid', bean.name, bean.roaster, '未建批次'].filter(Boolean).join(' · '), ''));
     lotSelect.replaceChildren(...batches, ...templates, new Option('新建批次', ''));
     if (preferred || data.active) lotSelect.value = preferred || data.active;
     else lotSelect.selectedIndex = 0;

@@ -22,6 +22,8 @@ class FakeDecaidServer:
         self.shots: dict[str, object] = {}
         self.catalogs = {"beans": [], "bean-batches": [], "grinders": []}
         self.catalog_errors: dict[str, int] = {}
+        self.dial_catalog = {}
+        self.dial_validators: list[str | None] = []
         self.ids: list[str] | None = None
         self.list_override: object = None
         self.shot_overrides: dict[str, object] = {}
@@ -58,11 +60,31 @@ class FakeDecaidServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _conditional(self, body: bytes, validator: str | None) -> None:
+                etag = '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
+                if validator == etag:
+                    self._send(304, b"")
+                    return
+                self.send_response(200)
+                self.send_header("ETag", etag)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def do_GET(self) -> None:
                 parsed = self._record("GET")
                 kind = parsed.path.removeprefix("/api/v1/")
                 if kind in outer.catalogs:
                     self._send(outer.catalog_errors.get(kind, 200), json.dumps(outer.catalogs[kind]).encode())
+                    return
+                if kind == "store/trace-pro-quality-lab-v1" and parsed.query == "full=1":
+                    validator = self.headers.get("If-None-Match")
+                    outer.dial_validators.append(validator)
+                    if "dial" in outer.catalog_errors:
+                        self._send(outer.catalog_errors["dial"], b'{}')
+                        return
+                    self._conditional(json.dumps(outer.dial_catalog).encode(), validator)
                     return
                 if parsed.path == "/api/v1/shots":
                     validator = self.headers.get("If-None-Match")
@@ -74,16 +96,7 @@ class FakeDecaidServer:
                     shots = sorted(outer.shots.values(), key=lambda shot: shot["timestamp"], reverse=True)
                     items = [{k: v for k, v in shot.items() if k != "measurements"} for shot in shots[:limit]]
                     body = json.dumps({"items": items, "total": len(shots)}).encode()
-                    etag = '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
-                    if validator == etag:
-                        self._send(304, b"")
-                        return
-                    self.send_response(200)
-                    self.send_header("ETag", etag)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
+                    self._conditional(body, validator)
                     return
                 if parsed.path == "/api/v1/shots/ids":
                     override = outer._take_override("list")

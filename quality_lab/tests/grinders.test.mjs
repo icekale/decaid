@@ -158,6 +158,17 @@ test('search and manage favorites without touching the draft until selection', a
   assert.equal($('#grinderPicker').open, false);
 });
 
+test('automatically shared grinders are marked and selectable without importing a file', async () => {
+  const { $, open, input } = picker(async () => ({
+    ...catalog, items: [{ name: '手磨', count: 0, favorite: false, dial: true }],
+  }));
+  await open(input);
+  const choice = $('#grinderList').children[0].children[0];
+  assert.match(choice.children[0].textContent, /AI 调豆助手/);
+  choice.onclick();
+  assert.equal(input.value, '手磨');
+});
+
 test('choosing an exported grinder only fills the search until saved, late files are ignored', async t => {
   globalThis.Option = class {
     constructor(text, value) { Object.assign(this, { text, value }); }

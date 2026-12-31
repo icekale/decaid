@@ -113,6 +113,15 @@ class DecaidClient:
             raise DecaidClientError("invalid Decaid catalog")
         return items
 
+    def get_dial_catalog(self, etag: str | None) -> tuple[dict | None, str | None]:
+        body, validator = self._get_once("/api/v1/store/trace-pro-quality-lab-v1?full=1", etag)
+        if body is None:
+            return None, etag
+        snapshots = strict_json_loads(body)
+        if not isinstance(snapshots, dict):
+            raise DecaidClientError("invalid Trace Pro catalog")
+        return snapshots, validator
+
     def get_recent_shots(self, etag: str | None) -> tuple[list[dict] | None, str | None]:
         path = "/api/v1/shots?limit=5"
         body, validator = self._get_once(path, etag)

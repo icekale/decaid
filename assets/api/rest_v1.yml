@@ -4174,7 +4174,8 @@ paths:
         single request (instead of one GET per key). The full response supports
         conditional requests: it sends an `ETag`, and an `If-None-Match` request
         whose value matches returns `304 Not Modified`, which makes polling the
-        whole namespace cheap.
+        whole namespace cheap. For example, Quality Lab reads the optional
+        Trace Pro bag and grinder names from `trace-pro-quality-lab-v1` this way.
       tags: [Key value store]
       parameters:
         - name: namespace

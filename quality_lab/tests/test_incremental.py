@@ -20,7 +20,8 @@ from test_api_cli import _json
 SOURCE = "decaid-test"
 PAGE = "/api/v1/shots"
 IDS = PAGE + "/ids"
-CATALOGS = ["/api/v1/beans", "/api/v1/bean-batches", "/api/v1/grinders"]
+DIAL = "/api/v1/store/trace-pro-quality-lab-v1"
+CATALOGS = ["/api/v1/beans", "/api/v1/bean-batches", "/api/v1/grinders", DIAL]
 
 
 def paths(server):
@@ -40,7 +41,7 @@ def test_idle_poll_burst_and_restart_only_fetch_missing_details(db, fake_decaid)
     writes = db.total_changes
     assert worker.poll(db)["processed"] == 0
     assert worker.poll(db)["not_modified"]
-    assert paths(fake_decaid) == [PAGE, IDS, *CATALOGS, PAGE]
+    assert paths(fake_decaid) == [PAGE, IDS, *CATALOGS, PAGE, DIAL]
     assert fake_decaid.validators[0] is None and fake_decaid.validators[1]
     assert db.total_changes == writes
     fake_decaid.requests.clear()
@@ -80,7 +81,7 @@ def test_periodic_id_check_recovers_equal_count_backfill_without_deletions(db, f
     assert worker.poll(db)["not_modified"]
     monkeypatch.setattr(worker, "next_id_check", 0)
     assert worker.poll(db)["created"] == 1
-    assert paths(fake_decaid)[-5:] == [IDS, PAGE + "/old%2Fimport", *CATALOGS]
+    assert paths(fake_decaid)[-6:] == [IDS, PAGE + "/old%2Fimport", *CATALOGS]
     assert store.get_shot_row(db, SOURCE, "5")["soft_deleted_at"] is None
     assert perform_sync(db, client(fake_decaid), SOURCE)["soft_deleted"] == 1
     fake_decaid.shots["5"] = make_shot("5")
@@ -163,6 +164,8 @@ def test_incremental_uses_sync_lock_and_protects_held_history(db, db_path, fake_
         assert not fake_decaid.requests
     worker.poll(db)
     assert paths(fake_decaid) == [PAGE, IDS]
+    assert worker.poll(db)["not_modified"]
+    assert paths(fake_decaid) == [PAGE, IDS, PAGE]
     assert store.get_shot_row(db, SOURCE, "a")["soft_deleted_at"] is None
     assert store.get_sync_state(db, SOURCE)["summary"]["deletion_token"] == held["deletion_token"]
     fake_decaid.shots["b"] = make_shot("b")
